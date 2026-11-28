@@ -1,7 +1,6 @@
 #include "ui/ResponseCurve.h"
 
 #include "dsp/Response.h"
-#include "ui/Theme.h"
 
 #include <wrl/client.h>
 
@@ -18,13 +17,13 @@ constexpr double kMinHz = 20.0;
 constexpr double kMaxHz = 20000.0;
 constexpr double kRangeDb = 15.0;
 constexpr double kSampleRate = 48000.0;
-constexpr float kLabelWidth = 32.0f;
+constexpr float kAxisWidth = 32.0f;
 constexpr float kLabelHeight = 20.0f;
-constexpr float kMarkerRadius = 9.0f;
+constexpr float kMarkerRadius = 8.0f;
 
 constexpr double kGridHz[] = {20,   50,   100,  200,   500,
                               1000, 2000, 5000, 10000, 20000};
-constexpr double kLabelHz[] = {20, 50, 100, 200, 500, 1000, 2000, 5000, 10000};
+constexpr double kLabelHz[] = {50, 100, 200, 500, 1000, 2000, 5000, 10000};
 
 struct Plot {
   D2D1_RECT_F area;
@@ -51,11 +50,12 @@ std::wstring HzLabel(double hz) {
                       : std::format(L"{:g}", hz);
 }
 
-void DrawGrid(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
-              const Plot &plot, const D2D1_RECT_F &rect) {
-  ID2D1SolidColorBrush *grid = brushes.Get(ctx, theme::kGrid);
-  ID2D1SolidColorBrush *zero = brushes.Get(ctx, theme::kGridStrong);
-  ID2D1SolidColorBrush *label = brushes.Get(ctx, theme::kTextMuted);
+void DrawAxes(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
+              const Palette &palette, const Plot &plot,
+              const D2D1_RECT_F &rect) {
+  ID2D1SolidColorBrush *grid = brushes.Get(ctx, palette.grid);
+  ID2D1SolidColorBrush *zero = brushes.Get(ctx, palette.gridStrong);
+  ID2D1SolidColorBrush *label = brushes.Get(ctx, palette.secondaryLabel);
 
   for (double hz : kGridHz) {
     float x = plot.X(hz);
@@ -65,10 +65,14 @@ void DrawGrid(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
   for (double hz : kLabelHz) {
     float x = plot.X(hz);
     text.Draw(ctx, HzLabel(hz),
-              D2D1::RectF(x - kLabelWidth, plot.area.bottom,
-                          x + kLabelWidth, plot.area.bottom + kLabelHeight),
+              D2D1::RectF(x - kAxisWidth, plot.area.bottom, x + kAxisWidth,
+                          plot.area.bottom + kLabelHeight),
               label, theme::kCaptionCenter);
   }
+  text.Draw(ctx, L"Hz",
+            D2D1::RectF(plot.area.right - kAxisWidth, plot.area.bottom,
+                        plot.area.right, plot.area.bottom + kLabelHeight),
+            label, theme::kCaptionRight);
 
   for (int db = -15; db <= 15; db += 5) {
     float y = plot.Y(db);
@@ -80,10 +84,16 @@ void DrawGrid(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
                           y + kLabelHeight * 0.5f),
               label, theme::kCaptionRight);
   }
+  text.Draw(ctx, L"dB",
+            D2D1::RectF(rect.left, plot.area.top - kLabelHeight * 1.5f,
+                        plot.area.left - theme::kSpaceSm,
+                        plot.area.top - kLabelHeight * 0.5f),
+            label, theme::kCaptionRight);
 }
 
 void DrawCurve(ID2D1DeviceContext *ctx, Brushes &brushes,
-               const ApoConfig &config, const Plot &plot) {
+               const Palette &palette, const ApoConfig &config,
+               const Plot &plot) {
   ComPtr<ID2D1Factory> factory;
   ctx->GetFactory(&factory);
   ComPtr<ID2D1PathGeometry> path;
@@ -106,38 +116,38 @@ void DrawCurve(ID2D1DeviceContext *ctx, Brushes &brushes,
     sink->EndFigure(D2D1_FIGURE_END_OPEN);
   sink->Close();
 
-  ctx->DrawGeometry(path.Get(), brushes.Get(ctx, theme::kAccent), 2.5f);
+  ctx->DrawGeometry(path.Get(), brushes.Get(ctx, palette.label), 2.0f);
 }
 
 void DrawMarkers(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
-                 const ApoConfig &config, const Plot &plot) {
+                 const Palette &palette, const ApoConfig &config,
+                 const Plot &plot) {
   size_t index = 0;
   for (const ConfigEntry &entry : config.entries) {
     const auto *band = std::get_if<Band>(&entry);
     if (!band)
       continue;
-    Color color = theme::BandColor(index++);
+    ++index;
     if (band->frequencyHz < kMinHz || band->frequencyHz > kMaxHz)
       continue;
 
     D2D1_POINT_2F center = D2D1::Point2F(
         plot.X(band->frequencyHz),
         plot.Y(ResponseDb(config, band->frequencyHz, kSampleRate)));
-    D2D1_ELLIPSE circle =
-        D2D1::Ellipse(center, kMarkerRadius, kMarkerRadius);
+    D2D1_ELLIPSE circle = D2D1::Ellipse(center, kMarkerRadius, kMarkerRadius);
     D2D1_RECT_F label =
         D2D1::RectF(center.x - kMarkerRadius, center.y - kMarkerRadius,
                     center.x + kMarkerRadius, center.y + kMarkerRadius);
     std::wstring number = std::to_wstring(index);
 
     if (band->enabled) {
-      ctx->FillEllipse(circle, brushes.Get(ctx, color));
-      text.Draw(ctx, number, label, brushes.Get(ctx, theme::kTextOnColor),
+      ctx->FillEllipse(circle, brushes.Get(ctx, palette.label));
+      text.Draw(ctx, number, label, brushes.Get(ctx, palette.background),
                 theme::kBadge);
     } else {
-      ctx->FillEllipse(circle, brushes.Get(ctx, theme::kBackground));
-      ctx->DrawEllipse(circle, brushes.Get(ctx, theme::kTextMuted), 1.5f);
-      text.Draw(ctx, number, label, brushes.Get(ctx, theme::kTextMuted),
+      ctx->FillEllipse(circle, brushes.Get(ctx, palette.background));
+      ctx->DrawEllipse(circle, brushes.Get(ctx, palette.secondaryLabel), 1.0f);
+      text.Draw(ctx, number, label, brushes.Get(ctx, palette.secondaryLabel),
                 theme::kBadge);
     }
   }
@@ -146,22 +156,25 @@ void DrawMarkers(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
 }
 
 void DrawResponseCurve(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
-                       const ApoConfig &config, const D2D1_RECT_F &rect) {
-  Plot plot{D2D1::RectF(rect.left + theme::kSpaceMd + kLabelWidth,
-                        rect.top + theme::kSpaceLg,
-                        rect.right - theme::kSpaceLg,
-                        rect.bottom - theme::kSpaceMd - kLabelHeight)};
+                       const Palette &palette, const ApoConfig &config,
+                       const D2D1_RECT_F &rect) {
+  Plot plot{D2D1::RectF(rect.left + kAxisWidth + theme::kSpaceSm,
+                        rect.top + kLabelHeight * 1.5f,
+                        rect.right - kMarkerRadius,
+                        rect.bottom - kLabelHeight)};
   if (plot.area.right <= plot.area.left || plot.area.bottom <= plot.area.top)
     return;
 
-  DrawGrid(ctx, text, brushes, plot, rect);
+  DrawAxes(ctx, text, brushes, palette, plot, rect);
 
   D2D1_RECT_F clip = plot.area;
+  clip.left -= kMarkerRadius;
+  clip.right += kMarkerRadius;
   clip.top -= kMarkerRadius;
   clip.bottom += kMarkerRadius;
   ctx->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-  DrawCurve(ctx, brushes, config, plot);
-  DrawMarkers(ctx, text, brushes, config, plot);
+  DrawCurve(ctx, brushes, palette, config, plot);
+  DrawMarkers(ctx, text, brushes, palette, config, plot);
   ctx->PopAxisAlignedClip();
 }
 

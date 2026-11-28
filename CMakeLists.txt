@@ -9,6 +9,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+add_compile_options($<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+
 set(RYML_DEFAULT_CALLBACK_USES_EXCEPTIONS ON CACHE BOOL "" FORCE)
 set(RYML_INSTALL OFF CACHE BOOL "" FORCE)
 add_subdirectory(vendor/rapidyaml)
@@ -46,10 +48,10 @@ target_link_libraries(apo_core PUBLIC ryml::ryml kissfft::kissfft)
 
 add_executable(ApoGUI WIN32
   src/Main.cpp
+  src/ui/Appearance.cpp
+  src/ui/Appearance.h
   src/ui/Brushes.cpp
   src/ui/Brushes.h
-  src/ui/Glass.cpp
-  src/ui/Glass.h
   src/ui/Layout.cpp
   src/ui/Layout.h
   src/ui/MainView.cpp

@@ -2,9 +2,9 @@
 
 #include "core/ApoConfig.h"
 #include "ui/Brushes.h"
-#include "ui/Glass.h"
 #include "ui/Layout.h"
 #include "ui/Text.h"
+#include "ui/Theme.h"
 
 #include <string>
 #include <vector>
@@ -13,23 +13,29 @@ namespace apo {
 
 class MainView {
 public:
-  MainView(ApoConfig config, std::wstring status);
+  MainView(ApoConfig config, std::wstring message);
 
+  void SetDark(bool dark);
   void Arrange(float width, float height);
   void Draw(ID2D1DeviceContext *ctx, Text &text);
 
 private:
-  void DrawBandPanel(ID2D1DeviceContext *ctx, Text &text);
+  void DrawChartHeader(ID2D1DeviceContext *ctx, Text &text);
+  void DrawBandList(ID2D1DeviceContext *ctx, Text &text);
+  void DrawSeparator(ID2D1DeviceContext *ctx);
 
   ApoConfig config_;
-  std::wstring status_;
+  std::wstring message_;
+  const Palette *palette_ = &theme::kDark;
+  bool stacked_ = false;
   Brushes brushes_;
-  Glass glass_;
   YogaTree root_;
-  YGNodeRef header_ = nullptr;
+  YGNodeRef chartColumn_ = nullptr;
+  YGNodeRef chartHeader_ = nullptr;
   YGNodeRef curve_ = nullptr;
   YGNodeRef panel_ = nullptr;
-  YGNodeRef panelHeader_ = nullptr;
+  YGNodeRef panelTitle_ = nullptr;
+  YGNodeRef tableHeader_ = nullptr;
   std::vector<YGNodeRef> rows_;
   std::vector<const Band *> rowBands_;
 };

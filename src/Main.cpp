@@ -1,13 +1,15 @@
 #include "core/ApoInstall.h"
 #include "core/FirstRun.h"
 #include "core/Profile.h"
+#include "ui/Appearance.h"
 #include "ui/MainView.h"
 #include "ui/Renderer.h"
 #include "ui/Text.h"
 
 #include <windows.h>
-#include <dwmapi.h>
 #include <shellapi.h>
+
+#include <cwchar>
 
 #include <filesystem>
 #include <memory>
@@ -54,21 +56,29 @@ std::unique_ptr<apo::MainView> CreateView(HWND hwnd) {
   }
 
   if (!std::filesystem::exists(path))
-    return std::make_unique<apo::MainView>(apo::ToApoConfig({}),
-                                           path.wstring() + L" not created yet");
+    return std::make_unique<apo::MainView>(
+        apo::ToApoConfig({}), L"No profile yet. Your Equalizer APO settings "
+                              L"weren't imported.");
 
   auto profile = apo::LoadProfile(path);
   if (!profile)
-    return std::make_unique<apo::MainView>(apo::ToApoConfig({}),
-                                           path.wstring() + L" is invalid");
+    return std::make_unique<apo::MainView>(
+        apo::ToApoConfig({}),
+        L"apogui.yaml couldn't be read. Check the file for errors.");
 
-  return std::make_unique<apo::MainView>(apo::ToApoConfig(*profile),
-                                         path.wstring());
+  return std::make_unique<apo::MainView>(apo::ToApoConfig(*profile), L"");
 }
 
 apo::Renderer g_renderer;
 apo::Text g_text;
 std::unique_ptr<apo::MainView> g_view;
+
+void ApplyAppearance(HWND hwnd) {
+  bool dark = apo::SystemPrefersDark();
+  g_view->SetDark(dark);
+  apo::ApplyWindowAppearance(hwnd, dark ? apo::theme::kDark
+                                        : apo::theme::kLight);
+}
 
 void Draw() {
   ID2D1DeviceContext *ctx = g_renderer.Context();
@@ -86,7 +96,21 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (!g_renderer.Initialize(hwnd) || !g_text.Initialize())
       return -1;
     g_view = CreateView(hwnd);
+    ApplyAppearance(hwnd);
     return 0;
+  case WM_SETTINGCHANGE:
+    if (lp && wcscmp(reinterpret_cast<LPCWSTR>(lp), L"ImmersiveColorSet") == 0) {
+      ApplyAppearance(hwnd);
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
+  case WM_GETMINMAXINFO: {
+    UINT dpi = GetDpiForWindow(hwnd);
+    auto *info = reinterpret_cast<MINMAXINFO *>(lp);
+    info->ptMinTrackSize.x = MulDiv(480, dpi, 96);
+    info->ptMinTrackSize.y = MulDiv(440, dpi, 96);
+    return 0;
+  }
   case WM_SIZE:
     g_renderer.Resize(LOWORD(lp), HIWORD(lp));
     return 0;
@@ -135,12 +159,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
       nullptr, inst, nullptr);
   if (!hwnd)
     return 1;
-
-  BOOL dark = TRUE;
-  DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark,
-                        sizeof(dark));
-  COLORREF caption = RGB(0, 0, 0);
-  DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
   ShowWindow(hwnd, show);
 
   MSG msg;
