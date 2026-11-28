@@ -4,19 +4,21 @@
 #include "ui/Layout.h"
 #include "ui/Text.h"
 
+#include <string>
 #include <vector>
 
 namespace apo {
 
 class MainView {
 public:
-  explicit MainView(ApoConfig config);
+  MainView(ApoConfig config, std::wstring status);
 
   void Arrange(float width, float height);
   void Draw(ID2D1DeviceContext *ctx, Text &text);
 
 private:
   ApoConfig config_;
+  std::wstring status_;
   YogaTree root_;
   YGNodeRef header_ = nullptr;
   YGNodeRef curve_ = nullptr;

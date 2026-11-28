@@ -28,8 +28,9 @@ std::wstring BandLabel(const Band &band) {
 
 }
 
-MainView::MainView(ApoConfig config)
-    : config_(std::move(config)), root_(YGNodeNew()) {
+MainView::MainView(ApoConfig config, std::wstring status)
+    : config_(std::move(config)), status_(std::move(status)),
+      root_(YGNodeNew()) {
   YGNodeRef root = root_.get();
   YGNodeStyleSetFlexDirection(root, YGFlexDirectionColumn);
 
@@ -78,8 +79,10 @@ void MainView::Draw(ID2D1DeviceContext *ctx, Text &text) {
   ctx->CreateSolidColorBrush(D2D1::ColorF(0xE0E0E0), &textBrush);
   ctx->CreateSolidColorBrush(D2D1::ColorF(0x7A7A7A), &mutedBrush);
 
-  text.Draw(ctx, L"ApoGUI", Inset(AbsoluteRect(header_), 16.0f),
-            textBrush.Get(), 16.0f);
+  D2D1_RECT_F headerRect = Inset(AbsoluteRect(header_), 16.0f);
+  text.Draw(ctx, L"ApoGUI", headerRect, textBrush.Get(), 16.0f);
+  headerRect.left += 80.0f;
+  text.Draw(ctx, status_, headerRect, mutedBrush.Get(), 13.0f);
 
   D2D1_RECT_F curveRect = AbsoluteRect(curve_);
   ctx->FillRectangle(curveRect, surface.Get());

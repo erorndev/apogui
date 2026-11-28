@@ -1,21 +1,35 @@
-#include "core/ApoConfig.h"
+#include "core/ApoInstall.h"
+#include "core/Profile.h"
 #include "ui/MainView.h"
 #include "ui/Renderer.h"
 #include "ui/Text.h"
 
 #include <windows.h>
 
+#include <filesystem>
 #include <memory>
 
 namespace {
 
-constexpr const char *kSampleConfig =
-    "Preamp: -6.2 dB\n"
-    "Filter 1: ON LSC Fc 105 Hz Gain 5.0 dB Q 0.70\n"
-    "Filter 2: ON PK Fc 180 Hz Gain -2.2 dB Q 1.20\n"
-    "Filter 3: ON PK Fc 2400 Hz Gain 3.1 dB Q 2.00\n"
-    "Filter 4: OFF PK Fc 6000 Hz Gain -4.0 dB Q 3.00\n"
-    "Filter 5: ON HSC Fc 10000 Hz Gain -1.5 dB Q 0.70\n";
+std::unique_ptr<apo::MainView> CreateView() {
+  auto dir = apo::FindConfigDirectory();
+  if (!dir)
+    return std::make_unique<apo::MainView>(apo::ToApoConfig({}),
+                                           L"Equalizer APO not found");
+
+  std::filesystem::path path = *dir / "apogui.yaml";
+  if (!std::filesystem::exists(path))
+    return std::make_unique<apo::MainView>(apo::ToApoConfig({}),
+                                           path.wstring() + L" not created yet");
+
+  auto profile = apo::LoadProfile(path);
+  if (!profile)
+    return std::make_unique<apo::MainView>(apo::ToApoConfig({}),
+                                           path.wstring() + L" is invalid");
+
+  return std::make_unique<apo::MainView>(apo::ToApoConfig(*profile),
+                                         path.wstring());
+}
 
 apo::Renderer g_renderer;
 apo::Text g_text;
@@ -36,7 +50,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   case WM_CREATE:
     if (!g_renderer.Initialize(hwnd) || !g_text.Initialize())
       return -1;
-    g_view = std::make_unique<apo::MainView>(apo::ParseConfig(kSampleConfig));
+    g_view = CreateView();
     return 0;
   case WM_SIZE:
     g_renderer.Resize(LOWORD(lp), HIWORD(lp));

@@ -9,8 +9,9 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
-add_subdirectory(vendor/json)
+set(RYML_DEFAULT_CALLBACK_USES_EXCEPTIONS ON CACHE BOOL "" FORCE)
+set(RYML_INSTALL OFF CACHE BOOL "" FORCE)
+add_subdirectory(vendor/rapidyaml)
 
 set(KISSFFT_TEST OFF CACHE BOOL "" FORCE)
 set(KISSFFT_TOOLS OFF CACHE BOOL "" FORCE)
@@ -29,13 +30,17 @@ add_library(apo_core
   src/core/Band.h
   src/core/ConfigFile.cpp
   src/core/ConfigFile.h
+  src/core/Profile.cpp
+  src/core/Profile.h
+  src/core/TextFile.cpp
+  src/core/TextFile.h
   src/dsp/Biquad.cpp
   src/dsp/Biquad.h
   src/dsp/Response.cpp
   src/dsp/Response.h
 )
 target_include_directories(apo_core PUBLIC src)
-target_link_libraries(apo_core PUBLIC nlohmann_json::nlohmann_json kissfft::kissfft)
+target_link_libraries(apo_core PUBLIC ryml::ryml kissfft::kissfft)
 
 add_executable(ApoGUI WIN32
   src/Main.cpp

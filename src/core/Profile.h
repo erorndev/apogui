@@ -1,0 +1,28 @@
+#pragma once
+
+#include "core/ApoConfig.h"
+#include "core/Band.h"
+
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace apo {
+
+struct Profile {
+  double preampDb = 0.0;
+  std::vector<Band> bands;
+
+  bool operator==(const Profile &) const = default;
+};
+
+std::optional<Profile> ParseProfile(std::string_view yaml);
+std::string SerializeProfile(const Profile &profile);
+ApoConfig ToApoConfig(const Profile &profile);
+
+std::optional<Profile> LoadProfile(const std::filesystem::path &path);
+bool SaveProfile(const std::filesystem::path &path, const Profile &profile);
+
+}
