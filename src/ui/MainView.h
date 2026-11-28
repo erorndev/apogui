@@ -2,6 +2,7 @@
 
 #include "core/ApoConfig.h"
 #include "ui/Brushes.h"
+#include "ui/Glass.h"
 #include "ui/Layout.h"
 #include "ui/Text.h"
 
@@ -23,6 +24,7 @@ private:
   ApoConfig config_;
   std::wstring status_;
   Brushes brushes_;
+  Glass glass_;
   YogaTree root_;
   YGNodeRef header_ = nullptr;
   YGNodeRef curve_ = nullptr;

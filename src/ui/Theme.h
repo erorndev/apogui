@@ -5,25 +5,39 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace apo::theme {
+namespace apo {
 
-inline constexpr uint32_t kBackground = 0x0F172A;
-inline constexpr uint32_t kSurface = 0x1B2336;
-inline constexpr uint32_t kSurfaceRaised = 0x272F42;
-inline constexpr uint32_t kBorder = 0x334155;
-inline constexpr uint32_t kGrid = 0x263046;
-inline constexpr uint32_t kGridStrong = 0x475569;
-inline constexpr uint32_t kText = 0xF8FAFC;
-inline constexpr uint32_t kTextMuted = 0x94A3B8;
-inline constexpr uint32_t kTextOnColor = 0x0F172A;
-inline constexpr uint32_t kAccent = 0x22C55E;
-
-inline constexpr uint32_t kBandColors[] = {
-    0x38BDF8, 0xA78BFA, 0xF472B6, 0xFB923C,
-    0xFACC15, 0x2DD4BF, 0xF87171, 0x818CF8,
+struct Color {
+  uint32_t rgb = 0x000000;
+  float alpha = 1.0f;
 };
 
-inline uint32_t BandColor(size_t index) {
+}
+
+namespace apo::theme {
+
+inline constexpr Color kBackground{0x000000};
+inline constexpr Color kGlassFill{0xFFFFFF, 0.06f};
+inline constexpr Color kGlassBorder{0xFFFFFF, 0.12f};
+inline constexpr Color kGlassHighlight{0xFFFFFF, 0.22f};
+inline constexpr Color kGrid{0xFFFFFF, 0.06f};
+inline constexpr Color kGridStrong{0xFFFFFF, 0.22f};
+inline constexpr Color kDivider{0xFFFFFF, 0.10f};
+inline constexpr Color kText{0xFAFAFA};
+inline constexpr Color kTextMuted{0xA1A1AA};
+inline constexpr Color kTextOnColor{0x000000};
+inline constexpr Color kAccent{0x22C55E};
+
+inline constexpr Color kGlowGreen{0x22C55E, 0.28f};
+inline constexpr Color kGlowViolet{0x8B5CF6, 0.26f};
+inline constexpr Color kGlowSky{0x38BDF8, 0.16f};
+
+inline constexpr Color kBandColors[] = {
+    {0x38BDF8}, {0xA78BFA}, {0xF472B6}, {0xFB923C},
+    {0xFACC15}, {0x2DD4BF}, {0xF87171}, {0x818CF8},
+};
+
+inline Color BandColor(size_t index) {
   return kBandColors[index % std::size(kBandColors)];
 }
 
@@ -31,7 +45,7 @@ inline constexpr float kSpaceXs = 4.0f;
 inline constexpr float kSpaceSm = 8.0f;
 inline constexpr float kSpaceMd = 12.0f;
 inline constexpr float kSpaceLg = 16.0f;
-inline constexpr float kRadius = 6.0f;
+inline constexpr float kRadius = 12.0f;
 
 inline constexpr TextStyle kTitle{15.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD};
 inline constexpr TextStyle kBody{13.0f};

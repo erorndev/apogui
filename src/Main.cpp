@@ -139,7 +139,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
   BOOL dark = TRUE;
   DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark,
                         sizeof(dark));
-  COLORREF caption = RGB(0x0F, 0x17, 0x2A);
+  COLORREF caption = RGB(0, 0, 0);
   DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
   ShowWindow(hwnd, show);
 

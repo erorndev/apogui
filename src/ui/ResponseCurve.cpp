@@ -116,7 +116,7 @@ void DrawMarkers(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
     const auto *band = std::get_if<Band>(&entry);
     if (!band)
       continue;
-    uint32_t color = theme::BandColor(index++);
+    Color color = theme::BandColor(index++);
     if (band->frequencyHz < kMinHz || band->frequencyHz > kMaxHz)
       continue;
 
@@ -135,7 +135,7 @@ void DrawMarkers(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
       text.Draw(ctx, number, label, brushes.Get(ctx, theme::kTextOnColor),
                 theme::kBadge);
     } else {
-      ctx->FillEllipse(circle, brushes.Get(ctx, theme::kSurface));
+      ctx->FillEllipse(circle, brushes.Get(ctx, theme::kBackground));
       ctx->DrawEllipse(circle, brushes.Get(ctx, theme::kTextMuted), 1.5f);
       text.Draw(ctx, number, label, brushes.Get(ctx, theme::kTextMuted),
                 theme::kBadge);

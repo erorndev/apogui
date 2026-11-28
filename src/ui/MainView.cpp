@@ -90,7 +90,7 @@ void MainView::Arrange(float width, float height) {
 }
 
 void MainView::Draw(ID2D1DeviceContext *ctx, Text &text) {
-  ctx->Clear(D2D1::ColorF(theme::kBackground));
+  glass_.DrawBackdrop(ctx, ctx->GetSize());
 
   D2D1_RECT_F header = AbsoluteRect(header_);
   header.left += theme::kSpaceLg;
@@ -102,18 +102,14 @@ void MainView::Draw(ID2D1DeviceContext *ctx, Text &text) {
             theme::kCaption);
 
   D2D1_RECT_F curveRect = AbsoluteRect(curve_);
-  ctx->FillRoundedRectangle(
-      D2D1::RoundedRect(curveRect, theme::kRadius, theme::kRadius),
-      brushes_.Get(ctx, theme::kSurface));
+  glass_.DrawPanel(ctx, brushes_, curveRect);
   DrawResponseCurve(ctx, text, brushes_, config_, curveRect);
 
   DrawBandPanel(ctx, text);
 }
 
 void MainView::DrawBandPanel(ID2D1DeviceContext *ctx, Text &text) {
-  ctx->FillRoundedRectangle(D2D1::RoundedRect(AbsoluteRect(panel_),
-                                              theme::kRadius, theme::kRadius),
-                            brushes_.Get(ctx, theme::kSurface));
+  glass_.DrawPanel(ctx, brushes_, AbsoluteRect(panel_));
 
   ID2D1SolidColorBrush *muted = brushes_.Get(ctx, theme::kTextMuted);
   ID2D1SolidColorBrush *body = brushes_.Get(ctx, theme::kText);
@@ -128,7 +124,7 @@ void MainView::DrawBandPanel(ID2D1DeviceContext *ctx, Text &text) {
   text.Draw(ctx, L"Q", Cell(head, kQColumn), muted, theme::kCaptionRight);
   ctx->DrawLine(D2D1::Point2F(head.left, head.bottom),
                 D2D1::Point2F(head.right, head.bottom),
-                brushes_.Get(ctx, theme::kBorder));
+                brushes_.Get(ctx, theme::kDivider));
 
   if (rows_.empty()) {
     D2D1_RECT_F empty = head;

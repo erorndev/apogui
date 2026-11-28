@@ -48,6 +48,8 @@ add_executable(ApoGUI WIN32
   src/Main.cpp
   src/ui/Brushes.cpp
   src/ui/Brushes.h
+  src/ui/Glass.cpp
+  src/ui/Glass.h
   src/ui/Layout.cpp
   src/ui/Layout.h
   src/ui/MainView.cpp
