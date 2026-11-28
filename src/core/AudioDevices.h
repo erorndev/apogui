@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -11,6 +12,9 @@ struct AudioDevice {
 };
 
 std::vector<AudioDevice> ListOutputDevices();
+std::optional<AudioDevice> DefaultOutputDevice();
 bool SameDevice(const std::string &a, const std::string &b);
+bool ApoInstalledOn(const std::string &apoName);
+std::wstring DeviceDisplayName(const std::string &apoName);
 
 }

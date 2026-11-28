@@ -68,6 +68,8 @@ public:
   const std::string &Channel() const { return channel_; }
   void BeginNameEdit(bool rename);
   bool SetConfigWarning(bool warning);
+  enum class Status { Running, Off, Problem };
+  bool SetStatus(Status status, std::wstring text);
   void SetEnabled(bool enabled);
   void BeginHotkeyCapture(std::wstring target);
   bool CapturingHotkey() const { return capture_.has_value(); }
@@ -185,6 +187,9 @@ private:
   YogaTree root_;
   YGNodeRef toolbar_ = nullptr;
   YGNodeRef body_ = nullptr;
+  YGNodeRef footer_ = nullptr;
+  Status status_ = Status::Off;
+  std::wstring statusText_;
   YGNodeRef chartColumn_ = nullptr;
   YGNodeRef chartHeader_ = nullptr;
   YGNodeRef curve_ = nullptr;

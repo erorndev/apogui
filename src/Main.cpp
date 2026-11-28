@@ -238,7 +238,30 @@ void ShowError(HWND hwnd, const std::wstring &message) {
 void CheckConfig(HWND hwnd) {
   if (g_profilePath.empty())
     return;
-  if (g_view->SetConfigWarning(!apo::UsesApoGui(g_profilePath.parent_path())))
+  bool uses = apo::UsesApoGui(g_profilePath.parent_path());
+  bool changed = g_view->SetConfigWarning(!uses);
+
+  using Status = apo::MainView::Status;
+  std::string target = g_view->GetProfile().device;
+  if (target.empty()) {
+    if (auto device = apo::DefaultOutputDevice())
+      target = device->apoName;
+  }
+  std::wstring name = target.empty() ? L"this device"
+                                     : apo::DeviceDisplayName(target);
+  if (!target.empty() && !apo::ApoInstalledOn(target))
+    changed |= g_view->SetStatus(
+        Status::Problem, L"Equalizer APO isn't installed on " + name +
+                             L". Add it with the Equalizer APO Configurator.");
+  else if (!uses)
+    changed |= g_view->SetStatus(
+        Status::Problem, L"Equalizer APO isn't reading ApoGUI's settings");
+  else if (!g_view->GetProfile().enabled)
+    changed |= g_view->SetStatus(Status::Off, L"Equalizer is off");
+  else
+    changed |= g_view->SetStatus(Status::Running,
+                                 L"Equalizer APO is running on " + name);
+  if (changed)
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
@@ -1093,6 +1116,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (wp == kSaveTimer) {
       KillTimer(hwnd, kSaveTimer);
       SaveNow();
+      CheckConfig(hwnd);
       InvalidateRect(hwnd, nullptr, FALSE);
     }
     return 0;

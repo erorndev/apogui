@@ -38,6 +38,7 @@ constexpr float kButtonHeight = 24.0f;
 constexpr float kButtonPadding = 8.0f;
 constexpr float kChevronWidth = 16.0f;
 constexpr float kToolbarHeight = 32.0f;
+constexpr float kFooterHeight = 16.0f;
 constexpr float kCheckboxSize = 14.0f;
 constexpr float kSwitchWidth = 32.0f;
 constexpr float kSwitchHeight = 16.0f;
@@ -187,6 +188,9 @@ MainView::MainView(Profile profile, std::wstring message)
   body_ = AddChild(root);
   YGNodeStyleSetFlexGrow(body_, 1.0f);
   YGNodeStyleSetGap(body_, YGGutterAll, theme::kSpaceXl * 2.0f);
+
+  footer_ = AddChild(root);
+  YGNodeStyleSetHeight(footer_, kFooterHeight);
 
   chartColumn_ = AddChild(body_);
   YGNodeStyleSetFlexGrow(chartColumn_, 1.0f);
@@ -581,6 +585,14 @@ void MainView::BeginNameEdit(bool rename) {
   editor_->rename = rename;
   editor_->text = rename ? PresetName() : L"";
   editor_->replaceAll = rename;
+}
+
+bool MainView::SetStatus(Status status, std::wstring text) {
+  if (status == status_ && text == statusText_)
+    return false;
+  status_ = status;
+  statusText_ = std::move(text);
+  return true;
 }
 
 bool MainView::SetConfigWarning(bool warning) {
@@ -1075,6 +1087,13 @@ void MainView::Draw(ID2D1DeviceContext *ctx, Text &text) {
                                rangeDb_});
   DrawSeparator(ctx);
   DrawBandList(ctx, text);
+  if (!statusText_.empty()) {
+    Color ink = status_ == Status::Running ? palette_.success
+                : status_ == Status::Off   ? palette_.secondaryLabel
+                                           : palette_.error;
+    text.Draw(ctx, statusText_, AbsoluteRect(footer_),
+              brushes_.Get(ctx, ink), theme::kCaption);
+  }
   if (editor_)
     DrawEditor(ctx, text);
 }
