@@ -2131,7 +2131,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
 
   UINT dpi = GetDpiForSystem();
   HWND hwnd = CreateWindowExW(
-      0, L"ApoGUI", L"ApoGUI", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+      WS_EX_NOREDIRECTIONBITMAP, L"ApoGUI", L"ApoGUI", WS_OVERLAPPEDWINDOW,
+      CW_USEDEFAULT,
       CW_USEDEFAULT, MulDiv(1100, dpi, 96), MulDiv(680, dpi, 96), nullptr,
       nullptr, inst, nullptr);
   if (!hwnd)
