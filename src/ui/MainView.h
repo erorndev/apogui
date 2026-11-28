@@ -2,6 +2,7 @@
 
 #include "core/ApoConfig.h"
 #include "core/Profile.h"
+#include "core/Tone.h"
 #include "ui/Brushes.h"
 #include "ui/Layout.h"
 #include "ui/Text.h"
@@ -62,6 +63,7 @@ public:
   void SwitchProfile(Profile next);
   enum class BulkOp { Flatten, Expand, Compress, ShiftUp, ShiftDown, Clear };
   void ApplyBulk(BulkOp op);
+  void AdjustTone(Tone tone, double deltaDb);
   bool SetSpectrum(const std::vector<float> &bands);
   bool SetComparing(bool comparing);
   bool Editing() const { return editor_.has_value() || capture_.has_value(); }

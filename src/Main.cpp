@@ -1011,6 +1011,26 @@ void HandleAction(HWND hwnd, const apo::ViewAction &action) {
     bool any = !g_view->CurrentBands().empty();
     UINT state = any ? MF_STRING : MF_STRING | MF_GRAYED;
     HMENU menu = CreatePopupMenu();
+    const auto &bands = g_view->CurrentBands();
+    struct ToneItem {
+      apo::Tone tone;
+      const wchar_t *more;
+      const wchar_t *less;
+    };
+    constexpr ToneItem kTones[] = {
+        {apo::Tone::Bass, L"More bass", L"Less bass"},
+        {apo::Tone::Vocals, L"Clearer vocals", L"Softer vocals"},
+        {apo::Tone::Treble, L"More treble", L"Less treble"},
+    };
+    for (UINT i = 0; i < std::size(kTones); ++i) {
+      double gain = apo::ToneGain(bands, kTones[i].tone);
+      std::wstring suffix =
+          gain == 0.0 ? L"" : std::format(L"\t{:+.1f} dB", gain);
+      AppendMenuW(menu, MF_STRING, 200 + i * 2,
+                  (kTones[i].more + suffix).c_str());
+      AppendMenuW(menu, MF_STRING, 201 + i * 2, kTones[i].less);
+    }
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::Flatten),
                 L"Flatten all gains");
     AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::Expand),
@@ -1028,6 +1048,9 @@ void HandleAction(HWND hwnd, const apo::ViewAction &action) {
     UINT id = ShowMenu(hwnd, menu, action.anchor);
     if (id >= 1 && id <= 1 + static_cast<UINT>(Op::Clear))
       g_view->ApplyBulk(static_cast<Op>(id - 1));
+    else if (id >= 200 && id < 200 + std::size(kTones) * 2)
+      g_view->AdjustTone(kTones[(id - 200) / 2].tone,
+                         (id % 2 == 0 ? 1.0 : -1.0) * apo::kToneStepDb);
     break;
   }
   case Kind::HotkeySet:

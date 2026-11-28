@@ -588,6 +588,15 @@ bool MainView::SetSpectrum(const std::vector<float> &bands) {
   return redraw;
 }
 
+void MainView::AdjustTone(Tone tone, double deltaDb) {
+  Checkpoint();
+  apo::AdjustTone(Bands(), tone, deltaDb);
+  selected_.reset();
+  hovered_.reset();
+  RebuildRows();
+  Refresh();
+}
+
 void MainView::ApplyBulk(BulkOp op) {
   std::vector<Band> &bands = Bands();
   if (bands.empty())

@@ -46,6 +46,8 @@ add_library(apo_core
   src/core/Profile.h
   src/core/Settings.cpp
   src/core/Settings.h
+  src/core/Tone.cpp
+  src/core/Tone.h
   src/core/TextFile.cpp
   src/core/TextFile.h
   src/core/ValueParse.cpp
