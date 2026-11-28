@@ -25,6 +25,8 @@ add_subdirectory(vendor/yoga/yoga)
 # Pure logic: EQ model, Equalizer APO config I/O, presets, FFT analysis.
 # No Win32 or D2D includes here, so it stays testable headless.
 add_library(apo_core
+  src/core/ApoConfig.cpp
+  src/core/ApoConfig.h
   src/core/Band.cpp
   src/core/Band.h
 )
