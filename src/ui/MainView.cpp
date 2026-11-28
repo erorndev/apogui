@@ -1,9 +1,11 @@
 #include "ui/MainView.h"
 
+#include "core/ValueParse.h"
 #include "ui/ResponseCurve.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cwchar>
 #include <format>
 #include <string>
 
@@ -45,6 +47,27 @@ constexpr Column kStateColumn{252.0f, 48.0f};
 D2D1_RECT_F Cell(const D2D1_RECT_F &row, Column column) {
   return D2D1::RectF(row.left + column.x, row.top,
                      row.left + column.x + column.width, row.bottom);
+}
+
+constexpr Column kFieldColumns[] = {kFreqColumn, kGainColumn, kQColumn};
+constexpr float kFieldPadding = 4.0f;
+constexpr size_t kMaxFieldLength = 12;
+
+D2D1_RECT_F FieldRect(const D2D1_RECT_F &row, Column column) {
+  D2D1_RECT_F cell = Cell(row, column);
+  return D2D1::RectF(cell.left + 2.0f, cell.top + 4.0f,
+                     cell.right + kFieldPadding, cell.bottom - 4.0f);
+}
+
+bool IsFieldChar(wchar_t c) {
+  return (c >= L'0' && c <= L'9') || wcschr(L".,+-kKhHzZdDbB ", c) != nullptr;
+}
+
+std::string Narrow(const std::wstring &text) {
+  std::string out;
+  for (wchar_t c : text)
+    out += static_cast<char>(c);
+  return out;
 }
 
 D2D1_RECT_F TopHalf(D2D1_RECT_F rect) {
@@ -217,6 +240,18 @@ bool MainView::OnMouseMove(float x, float y) {
 }
 
 bool MainView::OnMouseDown(float x, float y) {
+  if (editor_) {
+    D2D1_RECT_F field =
+        FieldRect(AbsoluteRect(rows_[editor_->band]),
+                  kFieldColumns[static_cast<int>(editor_->field)]);
+    if (Contains(field, x, y)) {
+      editor_->replaceAll = false;
+      return true;
+    }
+    CommitEdit();
+    editor_.reset();
+  }
+
   std::optional<size_t> hit = HitTest(x, y);
   selected_ = hit;
   if (!hit)
@@ -251,9 +286,17 @@ bool MainView::OnWheel(float x, float y, float notches) {
 }
 
 bool MainView::OnKey(WPARAM key, bool shift) {
+  if (editor_)
+    return OnEditorKey(key, shift);
+
   size_t count = profile_.bands.size();
   if (count == 0)
     return false;
+
+  if ((key == VK_RETURN || key == VK_F2) && selected_) {
+    BeginEdit(*selected_, Field::Frequency);
+    return true;
+  }
 
   if (key == VK_TAB) {
     if (!selected_)
@@ -404,18 +447,194 @@ void MainView::DrawBandList(ID2D1DeviceContext *ctx, Text &text) {
       text.Draw(ctx, number, badge, secondary, theme::kBadge);
     }
 
+    auto editing = [&](Field field) {
+      return editor_ && editor_->band == i && editor_->field == field;
+    };
+
     text.Draw(ctx, TypeText(band.type), Cell(row, kTypeColumn), ink,
               theme::kBody);
-    text.Draw(ctx, FrequencyText(band.frequencyHz), Cell(row, kFreqColumn),
-              ink, theme::kBodyRight);
-    if (HasGain(band.type))
+    if (!editing(Field::Frequency))
+      text.Draw(ctx, FrequencyText(band.frequencyHz), Cell(row, kFreqColumn),
+                ink, theme::kBodyRight);
+    if (HasGain(band.type) && !editing(Field::Gain))
       text.Draw(ctx, std::format(L"{:+.1f}", band.gainDb),
                 Cell(row, kGainColumn), ink, theme::kBodyRight);
-    text.Draw(ctx, std::format(L"{:.2f}", band.q), Cell(row, kQColumn), ink,
-              theme::kBodyRight);
+    if (!editing(Field::Q))
+      text.Draw(ctx, std::format(L"{:.2f}", band.q), Cell(row, kQColumn), ink,
+                theme::kBodyRight);
     if (!band.enabled)
       text.Draw(ctx, L"Off", Cell(row, kStateColumn), secondary,
                 theme::kCaptionRight);
+  }
+
+  if (editor_)
+    DrawEditor(ctx, text, AbsoluteRect(rows_[editor_->band]));
+}
+
+std::optional<MainView::Field> MainView::FieldAt(size_t row, float x) const {
+  D2D1_RECT_F rect = AbsoluteRect(rows_[row]);
+  for (int f = 0; f < 3; ++f) {
+    D2D1_RECT_F field = FieldRect(rect, kFieldColumns[f]);
+    if (x >= field.left && x < field.right)
+      return static_cast<Field>(f);
+  }
+  return std::nullopt;
+}
+
+void MainView::BeginEdit(size_t band, Field field) {
+  const Band &b = profile_.bands[band];
+  if (field == Field::Gain && !HasGain(b.type))
+    field = Field::Q;
+  double value = field == Field::Frequency ? b.frequencyHz
+                 : field == Field::Gain    ? b.gainDb
+                                           : b.q;
+  editor_ = Editor{band, field, std::format(L"{}", value)};
+  selected_ = band;
+}
+
+bool MainView::CommitEdit() {
+  if (!editor_)
+    return true;
+  Band &band = profile_.bands[editor_->band];
+  std::string text = Narrow(editor_->text);
+
+  switch (editor_->field) {
+  case Field::Frequency: {
+    auto hz = ParseFrequency(text);
+    if (!hz || *hz < kCurveMinHz || *hz > kCurveMaxHz) {
+      editor_->error = L"Enter a frequency from 20 Hz to 20 kHz";
+      return false;
+    }
+    band.frequencyHz = *hz;
+    break;
+  }
+  case Field::Gain: {
+    auto db = ParseGain(text);
+    if (!db || *db < kMinGainDb || *db > kMaxGainDb) {
+      editor_->error = L"Enter a gain from -20 to +20 dB";
+      return false;
+    }
+    band.gainDb = *db;
+    break;
+  }
+  case Field::Q: {
+    auto q = ParseQ(text);
+    if (!q || *q < kMinQ || *q > kMaxQ) {
+      editor_->error = L"Enter a Q from 0.1 to 20";
+      return false;
+    }
+    band.q = *q;
+    break;
+  }
+  }
+  Changed(editor_->band);
+  return true;
+}
+
+bool MainView::OnEditorKey(WPARAM key, bool shift) {
+  switch (key) {
+  case VK_RETURN:
+    if (CommitEdit())
+      editor_.reset();
+    return true;
+  case VK_ESCAPE:
+    editor_.reset();
+    return true;
+  case VK_BACK:
+    if (editor_->replaceAll)
+      editor_->text.clear();
+    else if (!editor_->text.empty())
+      editor_->text.pop_back();
+    editor_->replaceAll = false;
+    editor_->error.clear();
+    return true;
+  case VK_TAB: {
+    if (!CommitEdit())
+      return true;
+    size_t band = editor_->band;
+    int field = static_cast<int>(editor_->field);
+    size_t count = profile_.bands.size();
+    do {
+      field += shift ? -1 : 1;
+      if (field > 2) {
+        field = 0;
+        band = (band + 1) % count;
+      } else if (field < 0) {
+        field = 2;
+        band = (band + count - 1) % count;
+      }
+    } while (static_cast<Field>(field) == Field::Gain &&
+             !HasGain(profile_.bands[band].type));
+    BeginEdit(band, static_cast<Field>(field));
+    return true;
+  }
+  default:
+    return true;
+  }
+}
+
+bool MainView::OnChar(wchar_t c) {
+  if (!editor_ || !IsFieldChar(c))
+    return false;
+  if (editor_->replaceAll) {
+    editor_->text.clear();
+    editor_->replaceAll = false;
+  }
+  if (editor_->text.size() < kMaxFieldLength)
+    editor_->text += c;
+  editor_->error.clear();
+  return true;
+}
+
+bool MainView::OnDoubleClick(float x, float y) {
+  std::optional<size_t> hit = HitTest(x, y);
+  if (!hit)
+    return false;
+  std::optional<Field> field = Field::Frequency;
+  if (!Contains(AbsoluteRect(curve_), x, y))
+    field = FieldAt(*hit, x);
+  if (!field)
+    return false;
+  drag_.reset();
+  BeginEdit(*hit, *field);
+  return true;
+}
+
+void MainView::DrawEditor(ID2D1DeviceContext *ctx, Text &text,
+                          const D2D1_RECT_F &row) {
+  D2D1_RECT_F field =
+      FieldRect(row, kFieldColumns[static_cast<int>(editor_->field)]);
+  bool invalid = !editor_->error.empty();
+
+  ctx->FillRectangle(field, brushes_.Get(ctx, palette_.background));
+  ctx->FillRoundedRectangle(D2D1::RoundedRect(field, 4.0f, 4.0f),
+                            brushes_.Get(ctx, {palette_.label.rgb, 0.08f}));
+  ctx->DrawRoundedRectangle(
+      D2D1::RoundedRect(field, 4.0f, 4.0f),
+      brushes_.Get(ctx, invalid ? palette_.error : palette_.accent), 1.0f);
+
+  D2D1_RECT_F inner = D2D1::RectF(field.left + kFieldPadding, field.top,
+                                  field.right - kFieldPadding - 2.0f,
+                                  field.bottom);
+  if (editor_->replaceAll && !editor_->text.empty())
+    ctx->FillRectangle(D2D1::RectF(inner.left, inner.top + 3.0f,
+                                   inner.right + 2.0f, inner.bottom - 3.0f),
+                       brushes_.Get(ctx, {palette_.accent.rgb, 0.35f}));
+  text.Draw(ctx, editor_->text, inner, brushes_.Get(ctx, palette_.label),
+            theme::kBodyRight);
+  if (!editor_->replaceAll)
+    ctx->DrawLine(D2D1::Point2F(inner.right + 1.0f, inner.top + 4.0f),
+                  D2D1::Point2F(inner.right + 1.0f, inner.bottom - 4.0f),
+                  brushes_.Get(ctx, palette_.label), 1.0f);
+
+  if (invalid) {
+    D2D1_RECT_F message = D2D1::RectF(row.left - kRowInset, row.bottom,
+                                      row.right + kRowInset,
+                                      row.bottom + kRowHeight * 0.75f);
+    ctx->FillRectangle(message, brushes_.Get(ctx, palette_.background));
+    message.left += kRowInset;
+    text.Draw(ctx, editor_->error, message,
+              brushes_.Get(ctx, palette_.error), theme::kCaption);
   }
 }
 

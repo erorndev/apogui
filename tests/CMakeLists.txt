@@ -5,6 +5,7 @@ add_executable(apo_core_tests
   ConfigFileTests.cpp
   FirstRunTests.cpp
   ProfileTests.cpp
+  ValueParseTests.cpp
 )
 target_link_libraries(apo_core_tests PRIVATE apo_core Catch2::Catch2WithMain)
 

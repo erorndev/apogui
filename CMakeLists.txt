@@ -38,6 +38,8 @@ add_library(apo_core
   src/core/Profile.h
   src/core/TextFile.cpp
   src/core/TextFile.h
+  src/core/ValueParse.cpp
+  src/core/ValueParse.h
   src/dsp/Biquad.cpp
   src/dsp/Biquad.h
   src/dsp/Response.cpp

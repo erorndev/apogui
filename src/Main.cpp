@@ -177,6 +177,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   case WM_KEYDOWN:
     AfterInput(hwnd, g_view->OnKey(wp, GetKeyState(VK_SHIFT) < 0));
     return 0;
+  case WM_CHAR:
+    AfterInput(hwnd, g_view->OnChar(static_cast<wchar_t>(wp)));
+    return 0;
+  case WM_LBUTTONDBLCLK:
+    AfterInput(hwnd, g_view->OnDoubleClick(ToDips(GET_X_LPARAM(lp)),
+                                           ToDips(GET_Y_LPARAM(lp))));
+    return 0;
   case WM_TIMER:
     if (wp == kSaveTimer) {
       KillTimer(hwnd, kSaveTimer);
@@ -221,6 +228,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
   }
 
   WNDCLASSW wc = {};
+  wc.style = CS_DBLCLKS;
   wc.lpfnWndProc = WndProc;
   wc.hInstance = inst;
   wc.hCursor = LoadCursor(nullptr, IDC_ARROW);

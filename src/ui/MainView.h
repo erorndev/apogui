@@ -29,6 +29,8 @@ public:
   bool OnMouseUp();
   bool OnWheel(float x, float y, float notches);
   bool OnKey(WPARAM key, bool shift);
+  bool OnChar(wchar_t c);
+  bool OnDoubleClick(float x, float y);
 
   bool Dragging() const { return drag_.has_value(); }
   bool TakeEdited();
@@ -43,7 +45,22 @@ private:
     double startGain;
   };
 
+  enum class Field { Frequency, Gain, Q };
+
+  struct Editor {
+    size_t band;
+    Field field;
+    std::wstring text;
+    bool replaceAll = true;
+    std::wstring error;
+  };
+
   std::optional<size_t> HitTest(float x, float y) const;
+  std::optional<Field> FieldAt(size_t row, float x) const;
+  void BeginEdit(size_t band, Field field);
+  bool CommitEdit();
+  bool OnEditorKey(WPARAM key, bool shift);
+  void DrawEditor(ID2D1DeviceContext *ctx, Text &text, const D2D1_RECT_F &row);
   void Changed(size_t band);
   void DrawChartHeader(ID2D1DeviceContext *ctx, Text &text);
   void DrawBandList(ID2D1DeviceContext *ctx, Text &text);
@@ -58,6 +75,7 @@ private:
   std::optional<size_t> selected_;
   std::optional<size_t> hovered_;
   std::optional<Drag> drag_;
+  std::optional<Editor> editor_;
   Brushes brushes_;
   YogaTree root_;
   YGNodeRef chartColumn_ = nullptr;

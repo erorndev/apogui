@@ -21,6 +21,7 @@ struct Palette {
   Color separator;
   Color accent;
   Color onAccent;
+  Color error;
 };
 
 }
@@ -37,6 +38,7 @@ inline constexpr Palette kDark{
     {0xFFFFFF, 0.14f},
     {0x4CC2FF},
     {0x000000},
+    {0xFF99A4},
 };
 
 inline constexpr Palette kLight{
@@ -49,6 +51,7 @@ inline constexpr Palette kLight{
     {0x000000, 0.12f},
     {0x0067C0},
     {0xFFFFFF},
+    {0xC42B1C},
 };
 
 inline constexpr float kSpaceSm = 8.0f;
