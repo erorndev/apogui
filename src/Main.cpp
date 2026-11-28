@@ -35,6 +35,8 @@ namespace {
 
 std::filesystem::path g_profileArg;
 bool g_startHidden = false;
+std::wstring g_presetArg;
+constexpr ULONG_PTR kApplyPresetData = 0x41504F47;
 
 std::wstring Widen(const std::string &s) {
   int size = MultiByteToWideChar(CP_ACP, 0, s.data(),
@@ -290,8 +292,44 @@ enum PresetCommand : UINT {
   kExport,
   kImportPeace,
   kPresetHotkey,
+  kPresetShortcut,
   kFirstPreset = 1000,
 };
+
+void CreatePresetShortcut(HWND hwnd, const std::wstring &name) {
+  using Microsoft::WRL::ComPtr;
+  PWSTR desktop = nullptr;
+  std::filesystem::path folder;
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Desktop, 0, nullptr, &desktop)))
+    folder = desktop;
+  CoTaskMemFree(desktop);
+
+  wchar_t exe[MAX_PATH];
+  GetModuleFileNameW(nullptr, exe, MAX_PATH);
+  std::wstring args = L"--preset \"" + name + L"\"";
+  std::filesystem::path link = folder / (L"ApoGUI - " + name + L".lnk");
+
+  ComPtr<IShellLinkW> shell;
+  ComPtr<IPersistFile> file;
+  bool ok = !folder.empty() &&
+            SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr,
+                                       CLSCTX_INPROC_SERVER,
+                                       IID_PPV_ARGS(&shell))) &&
+            SUCCEEDED(shell->SetPath(exe)) &&
+            SUCCEEDED(shell->SetArguments(args.c_str())) &&
+            SUCCEEDED(shell->SetIconLocation(exe, 0)) &&
+            SUCCEEDED(shell->SetDescription(
+                (L"Switch ApoGUI to " + name).c_str())) &&
+            SUCCEEDED(shell.As(&file)) &&
+            SUCCEEDED(file->Save(link.c_str(), TRUE));
+  if (ok)
+    MessageBoxW(hwnd, (L"Created \"" + link.filename().wstring() +
+                       L"\" on your desktop.")
+                          .c_str(),
+                L"ApoGUI", MB_OK | MB_ICONINFORMATION);
+  else
+    ShowError(hwnd, L"Couldn't create the shortcut.");
+}
 
 
 void ImportPeacePresets(HWND hwnd) {
@@ -638,7 +676,9 @@ void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"No saved presets");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING | (hasCurrent ? 0 : MF_GRAYED), kPresetHotkey,
-              L"Set shortcut...");
+              L"Set keyboard shortcut...");
+  AppendMenuW(menu, MF_STRING | (hasCurrent ? 0 : MF_GRAYED), kPresetShortcut,
+              L"Create desktop shortcut");
   AppendMenuW(menu, MF_STRING | (hasCurrent ? 0 : MF_GRAYED), kSave, L"Save");
   AppendMenuW(menu, MF_STRING | (storage ? 0 : MF_GRAYED), kSaveAs,
               L"Save as new preset...");
@@ -695,6 +735,9 @@ void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   case kPresetHotkey:
     g_captureTarget = ToUtf8(current);
     g_view->BeginHotkeyCapture(current);
+    break;
+  case kPresetShortcut:
+    CreatePresetShortcut(hwnd, current);
     break;
   default:
     break;
@@ -872,6 +915,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     AddTray(hwnd);
     g_settings = apo::LoadSettings(SettingsPath());
     RegisterHotkeys(hwnd);
+    if (!g_presetArg.empty() && !g_profilePath.empty()) {
+      ApplyPreset(hwnd, g_presetArg);
+      AfterInput(hwnd, false);
+    }
     SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                  SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
     return 0;
@@ -1001,6 +1048,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     AfterInput(hwnd, g_view->OnKey(wp, GetKeyState(VK_SHIFT) < 0,
                                    GetKeyState(VK_CONTROL) < 0));
     return 0;
+  case WM_COPYDATA: {
+    const auto *data = reinterpret_cast<const COPYDATASTRUCT *>(lp);
+    if (!data || data->dwData != kApplyPresetData || data->cbData < 2)
+      return FALSE;
+    std::wstring name(static_cast<const wchar_t *>(data->lpData),
+                      data->cbData / sizeof(wchar_t) - 1);
+    if (name.find(L'\0') != std::wstring::npos || !apo::IsValidPresetName(name))
+      return FALSE;
+    ApplyPreset(hwnd, name);
+    AfterInput(hwnd, true);
+    return TRUE;
+  }
   case WM_HOTKEY:
     if (wp == kPowerHotkeyId) {
       g_view->SetEnabled(!g_view->GetProfile().enabled);
@@ -1099,10 +1158,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
   LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   if (argv) {
     for (int i = 1; i < argc; ++i) {
-      if (wcscmp(argv[i], L"--tray") == 0)
+      if (wcscmp(argv[i], L"--tray") == 0) {
         g_startHidden = true;
-      else
+      } else if (wcscmp(argv[i], L"--preset") == 0 && i + 1 < argc) {
+        g_presetArg = argv[++i];
+        g_startHidden = true;
+      } else {
         g_profileArg = argv[i];
+      }
     }
     LocalFree(argv);
   }
@@ -1111,8 +1174,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     CreateMutexW(nullptr, TRUE, L"ApoGUI.SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
       if (HWND existing = FindWindowW(L"ApoGUI", nullptr)) {
-        ShowWindow(existing, IsIconic(existing) ? SW_RESTORE : SW_SHOW);
-        SetForegroundWindow(existing);
+        if (!g_presetArg.empty()) {
+          COPYDATASTRUCT data{kApplyPresetData,
+                              static_cast<DWORD>((g_presetArg.size() + 1) *
+                                                 sizeof(wchar_t)),
+                              g_presetArg.data()};
+          SendMessageW(existing, WM_COPYDATA, 0,
+                       reinterpret_cast<LPARAM>(&data));
+        } else {
+          ShowWindow(existing, IsIconic(existing) ? SW_RESTORE : SW_SHOW);
+          SetForegroundWindow(existing);
+        }
       }
       return 0;
     }
