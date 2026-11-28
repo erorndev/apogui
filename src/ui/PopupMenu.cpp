@@ -1,6 +1,8 @@
 #include "ui/PopupMenu.h"
 
+#include <d2d1.h>
 #include <dwmapi.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <string>
@@ -195,17 +197,9 @@ void Paint(Popup &popup, HDC target) {
       DeleteObject(brush);
       continue;
     }
-    if (static_cast<int>(i) == popup.hover && !item.disabled) {
-      HBRUSH brush =
-          CreateSolidBrush(Mix(palette.label, palette.background, 0.09f));
-      HGDIOBJ oldBrush = SelectObject(dc, brush);
-      HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
-      RoundRect(dc, row.left, row.top, row.right + 1, row.bottom + 1,
-                Px(kRadius) * 2, Px(kRadius) * 2);
-      SelectObject(dc, oldBrush);
-      SelectObject(dc, oldPen);
-      DeleteObject(brush);
-    }
+    if (static_cast<int>(i) == popup.hover && !item.disabled)
+      FillRoundRect(dc, row, static_cast<float>(Px(kRadius)),
+                    Mix(palette.label, palette.background, 0.09f));
     COLORREF ink = item.disabled
                        ? Mix(palette.label, palette.background, 0.38f)
                        : Ref(palette.label.rgb);
@@ -477,6 +471,63 @@ void HandleKey(WPARAM key) {
   }
 }
 
+}
+
+HFONT CreateUiFont(int pixelHeight) {
+  EnsureInterLoaded();
+  for (const wchar_t *face :
+       {L"Inter Variable Text", L"Inter Variable", L"Inter", L"Segoe UI"}) {
+    LOGFONTW font{};
+    font.lfHeight = -pixelHeight;
+    font.lfQuality = CLEARTYPE_QUALITY;
+    font.lfCharSet = DEFAULT_CHARSET;
+    wcscpy_s(font.lfFaceName, face);
+    HFONT handle = CreateFontIndirectW(&font);
+    HDC dc = GetDC(nullptr);
+    HGDIOBJ old = SelectObject(dc, handle);
+    wchar_t actual[LF_FACESIZE]{};
+    GetTextFaceW(dc, LF_FACESIZE, actual);
+    SelectObject(dc, old);
+    ReleaseDC(nullptr, dc);
+    if (_wcsicmp(actual, face) == 0)
+      return handle;
+    DeleteObject(handle);
+  }
+  return nullptr;
+}
+
+void FillRoundRect(HDC dc, const RECT &rect, float radius, COLORREF color) {
+  using Microsoft::WRL::ComPtr;
+  static ComPtr<ID2D1Factory> factory;
+  static ComPtr<ID2D1DCRenderTarget> target;
+  if (!target) {
+    if (!factory && FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,
+                                             factory.GetAddressOf())))
+      return;
+    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+                          D2D1_ALPHA_MODE_IGNORE),
+        96.0f, 96.0f);
+    if (FAILED(factory->CreateDCRenderTarget(&props, &target)))
+      return;
+  }
+  if (FAILED(target->BindDC(dc, &rect)))
+    return;
+  ComPtr<ID2D1SolidColorBrush> brush;
+  target->BeginDraw();
+  target->CreateSolidColorBrush(
+      D2D1::ColorF(GetRValue(color) / 255.0f, GetGValue(color) / 255.0f,
+                   GetBValue(color) / 255.0f),
+      &brush);
+  float w = static_cast<float>(rect.right - rect.left);
+  float h = static_cast<float>(rect.bottom - rect.top);
+  if (brush)
+    target->FillRoundedRectangle(
+        D2D1::RoundedRect(D2D1::RectF(0, 0, w, h), radius, radius),
+        brush.Get());
+  if (target->EndDraw() == D2DERR_RECREATE_TARGET)
+    target.Reset();
 }
 
 UINT ShowPopupMenu(HWND owner, HMENU menu, POINT at, MenuAnchor anchor,

@@ -30,6 +30,42 @@ constexpr double kGridHz[] = {20,   50,   100,  200,   500,
                               1000, 2000, 5000, 10000, 20000};
 constexpr double kLabelHz[] = {50, 100, 200, 500, 1000, 2000, 5000, 10000};
 
+struct SampleCache {
+  ApoConfig config;
+  float left = 0.0f;
+  float right = -1.0f;
+  float step = 0.0f;
+  std::vector<double> values;
+};
+
+template <typename Fn>
+const std::vector<double> &Sampled(SampleCache &cache, const ApoConfig &config,
+                                   const CurvePlot &plot, float step, Fn fn) {
+  if (cache.left == plot.area.left && cache.right == plot.area.right &&
+      cache.step == step && cache.config == config)
+    return cache.values;
+  cache.config = config;
+  cache.left = plot.area.left;
+  cache.right = plot.area.right;
+  cache.step = step;
+  cache.values.clear();
+  for (float x = plot.area.left; x <= plot.area.right; x += step)
+    cache.values.push_back(fn(plot.HzAt(x)));
+  return cache.values;
+}
+
+const std::vector<double> &CurveSamples(SampleCache &cache,
+                                        const ApoConfig &config,
+                                        const CurvePlot &plot, float step) {
+  return Sampled(cache, config, plot, step, [&](double hz) {
+    return ResponseDb(config, hz, 48000.0);
+  });
+}
+
+SampleCache g_curveCache;
+SampleCache g_referenceCache;
+SampleCache g_phaseCache;
+
 std::wstring HzLabel(double hz) {
   return hz >= 1000.0 ? std::format(L"{:g}k", hz / 1000.0)
                       : std::format(L"{:g}", hz);
@@ -81,10 +117,14 @@ void DrawAxes(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
 void DrawCurve(ID2D1DeviceContext *ctx, Brushes &brushes,
                const Palette &palette, const ApoConfig &config,
                const CurvePlot &plot) {
+  const std::vector<double> &samples =
+      CurveSamples(g_curveCache, config, plot, 1.0f);
   std::vector<D2D1_POINT_2F> points;
-  for (float x = plot.area.left; x <= plot.area.right; x += 1.0f) {
-    double db = ResponseDb(config, plot.HzAt(x), kSampleRate);
+  points.reserve(samples.size());
+  float x = plot.area.left;
+  for (double db : samples) {
     points.push_back(D2D1::Point2F(x, plot.Y(db)));
+    x += 1.0f;
   }
   if (points.size() < 2)
     return;
@@ -160,9 +200,10 @@ void DrawReference(ID2D1DeviceContext *ctx, Brushes &brushes,
   ID2D1SolidColorBrush *ink = brushes.Get(ctx, palette.secondaryLabel);
   D2D1_POINT_2F previous{};
   bool first = true;
-  for (float x = plot.area.left; x <= plot.area.right; x += 2.0f) {
-    D2D1_POINT_2F point = D2D1::Point2F(
-        x, plot.Y(ResponseDb(config, plot.HzAt(x), kSampleRate)));
+  float x = plot.area.left;
+  for (double db : CurveSamples(g_referenceCache, config, plot, 2.0f)) {
+    D2D1_POINT_2F point = D2D1::Point2F(x, plot.Y(db));
+    x += 2.0f;
     if (!first)
       ctx->DrawLine(previous, point, ink, 1.0f);
     previous = point;
@@ -182,9 +223,14 @@ void DrawPhase(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
   D2D1_POINT_2F previous{};
   double previousDeg = 0.0;
   bool first = true;
-  for (float x = plot.area.left; x <= plot.area.right; x += 2.0f) {
-    double deg = PhaseDegrees(config, plot.HzAt(x), kSampleRate);
+  const std::vector<double> &phase =
+      Sampled(g_phaseCache, config, plot, 2.0f, [&](double hz) {
+        return PhaseDegrees(config, hz, kSampleRate);
+      });
+  float x = plot.area.left;
+  for (double deg : phase) {
     D2D1_POINT_2F point = D2D1::Point2F(x, y(deg));
+    x += 2.0f;
     if (!first && std::abs(deg - previousDeg) < 180.0)
       ctx->DrawLine(previous, point, ink, 1.0f);
     previous = point;

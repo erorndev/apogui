@@ -520,14 +520,7 @@ void DrawPickerButton(const HeadphonePicker &p, const DRAWITEMSTRUCT &item) {
     fill.alpha = pressed ? 0.12f : 0.07f;
   else if (pressed)
     fill.alpha = 0.85f;
-  HBRUSH brush = CreateSolidBrush(Blend(fill, g_palette.background));
-  HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
-  HGDIOBJ oldBrush = SelectObject(dc, brush);
-  int radius = static_cast<int>(8 * p.scale);
-  RoundRect(dc, r.left, r.top, r.right + 1, r.bottom + 1, radius, radius);
-  SelectObject(dc, oldPen);
-  SelectObject(dc, oldBrush);
-  DeleteObject(brush);
+  apo::FillRoundRect(dc, r, 4.0f * p.scale, Blend(fill, g_palette.background));
 
   SetBkMode(dc, TRANSPARENT);
   SelectObject(dc, p.font);
@@ -638,15 +631,13 @@ LRESULT CALLBACK PickerProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       RECT sep{0, y, client.right, y + 1};
       FillRect(dc, &sep, brush);
       DeleteObject(brush);
-      int s4 = static_cast<int>(4 * p->scale);
       RECT box{static_cast<int>(16 * p->scale), static_cast<int>(16 * p->scale),
                static_cast<int>(444 * p->scale),
                static_cast<int>(48 * p->scale)};
-      HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
-      HGDIOBJ oldBrush = SelectObject(dc, p->field);
-      RoundRect(dc, box.left, box.top, box.right, box.bottom, s4 * 2, s4 * 2);
-      SelectObject(dc, oldPen);
-      SelectObject(dc, oldBrush);
+      apo::Color fieldColor = g_palette.label;
+      fieldColor.alpha = 0.07f;
+      apo::FillRoundRect(dc, box, 4.0f * p->scale,
+                         Blend(fieldColor, g_palette.background));
     }
     EndPaint(hwnd, &ps);
     return 0;
@@ -713,9 +704,13 @@ void ShowHeadphonePicker(HWND owner) {
   logFont.lfHeight = -px(14);
   logFont.lfQuality = CLEARTYPE_QUALITY;
   wcscpy_s(logFont.lfFaceName, L"Segoe UI Variable Text");
-  p.font = CreateFontIndirectW(&logFont);
+  p.font = apo::CreateUiFont(px(14));
+  if (!p.font)
+    p.font = CreateFontIndirectW(&logFont);
   logFont.lfHeight = -px(12);
-  p.smallFont = CreateFontIndirectW(&logFont);
+  p.smallFont = apo::CreateUiFont(px(12));
+  if (!p.smallFont)
+    p.smallFont = CreateFontIndirectW(&logFont);
   wcscpy_s(logFont.lfFaceName, L"Segoe Fluent Icons");
   p.iconFont = CreateFontIndirectW(&logFont);
   HFONT font = p.font;
