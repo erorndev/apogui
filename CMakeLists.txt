@@ -34,6 +34,8 @@ add_library(apo_core
   src/core/Band.h
   src/core/ConfigFile.cpp
   src/core/ConfigFile.h
+  src/core/DeviceProfiles.cpp
+  src/core/DeviceProfiles.h
   src/core/FirstRun.cpp
   src/core/FirstRun.h
   src/core/Profile.cpp

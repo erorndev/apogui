@@ -59,7 +59,7 @@ public:
   void SetPresetName(const std::wstring &name);
   void LoadPreset(Profile preset, const std::wstring &name);
   void ImportProfile(Profile imported);
-  void SetDevice(const std::string &device);
+  void SwitchProfile(Profile next);
   enum class BulkOp { Flatten, Expand, Compress, ShiftUp, ShiftDown, Clear };
   void ApplyBulk(BulkOp op);
   bool SetSpectrum(const std::vector<float> &bands);

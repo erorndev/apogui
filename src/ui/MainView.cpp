@@ -146,7 +146,7 @@ std::wstring DeviceText(const std::string &device) {
   if (guid != std::string::npos)
     name.resize(guid);
   if (name.empty())
-    return L"All devices";
+    return L"Other devices";
   return FromUtf8(name);
 }
 
@@ -550,11 +550,16 @@ void MainView::ImportProfile(Profile imported) {
   ReplaceEqualizer(std::move(imported));
 }
 
-void MainView::SetDevice(const std::string &device) {
-  if (device == profile_.device)
-    return;
-  Checkpoint();
-  profile_.device = device;
+void MainView::SwitchProfile(Profile next) {
+  profile_ = std::move(next);
+  undo_.clear();
+  redo_.clear();
+  channel_.clear();
+  editor_.reset();
+  drag_.reset();
+  selected_.reset();
+  hovered_.reset();
+  RebuildRows();
   Refresh();
 }
 

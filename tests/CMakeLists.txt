@@ -3,6 +3,7 @@ add_executable(apo_core_tests
   BandTests.cpp
   BiquadTests.cpp
   ConfigFileTests.cpp
+  DeviceProfilesTests.cpp
   FirstRunTests.cpp
   PeaceImportTests.cpp
   PresetsTests.cpp

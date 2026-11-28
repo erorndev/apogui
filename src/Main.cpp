@@ -1,6 +1,7 @@
 #include "core/ApoInstall.h"
 #include "core/AudioDevices.h"
 #include "core/ConfigFile.h"
+#include "core/DeviceProfiles.h"
 #include "core/PeaceImport.h"
 #include "core/Presets.h"
 #include "core/Settings.h"
@@ -23,6 +24,9 @@
 #include <windowsx.h>
 #include <wrl/client.h>
 
+#include <mmdeviceapi.h>
+
+#include <atomic>
 #include <cwchar>
 
 #include <algorithm>
@@ -67,6 +71,8 @@ constexpr UINT_PTR kSaveTimer = 1;
 constexpr UINT kSaveDelayMs = 300;
 
 std::filesystem::path g_profilePath;
+apo::Profile g_generic;
+constexpr UINT kDevicesChanged = WM_APP + 3;
 constexpr UINT_PTR kSpectrumTimer = 2;
 constexpr UINT kSpectrumIntervalMs = 33;
 constexpr size_t kSpectrumBands = 160;
@@ -95,6 +101,9 @@ std::unique_ptr<apo::MainView> CreateView(HWND hwnd) {
         L"apogui.yaml couldn't be read. Check the file for errors.");
 
   g_profilePath = path;
+  if (apo::MigrateLegacyDevice(path.parent_path(), *profile))
+    apo::SaveProfile(path, *profile);
+  g_generic = *profile;
   return std::make_unique<apo::MainView>(std::move(*profile), L"");
 }
 
@@ -104,18 +113,135 @@ std::unique_ptr<apo::MainView> g_view;
 apo::TitleBar g_titleBar;
 apo::Palette g_palette;
 
+std::filesystem::path ConfigDir() { return g_profilePath.parent_path(); }
+
+bool WriteApoFile() {
+  std::vector<std::string> active;
+  for (const apo::AudioDevice &device : apo::ListOutputDevices())
+    active.push_back(device.apoName);
+  return apo::SaveConfig(
+      ConfigDir() / apo::kApoFile,
+      apo::BuildApoConfig(g_generic, apo::LoadDeviceProfiles(ConfigDir()),
+                          active, g_generic.enabled && !g_comparing));
+}
+
 void SaveNow() {
   if (g_profilePath.empty())
     return;
   apo::Profile profile = g_view->GetProfile();
-  std::filesystem::path apoFile = g_profilePath.parent_path() / apo::kApoFile;
-  bool saved = apo::SaveProfile(g_profilePath, profile);
-  if (g_comparing)
-    profile.enabled = false;
-  saved = saved && apo::SaveConfig(apoFile, apo::ToApoConfig(profile));
+  bool saved = true;
+  if (profile.device.empty()) {
+    g_generic = profile;
+  } else {
+    g_generic.enabled = profile.enabled;
+    saved = apo::SaveProfile(apo::DeviceProfilePath(ConfigDir(), profile.device),
+                             profile);
+  }
+  saved = saved && apo::SaveProfile(g_profilePath, g_generic) && WriteApoFile();
   g_view->SetMessage(saved ? L""
                            : L"Couldn't save. Check that the Equalizer APO "
                              L"config folder is writable.");
+}
+
+void EditDevice(const std::string &device) {
+  if (g_profilePath.empty() || device == g_view->GetProfile().device)
+    return;
+  SaveNow();
+  apo::Profile next = g_generic;
+  if (!device.empty()) {
+    auto saved =
+        apo::LoadProfile(apo::DeviceProfilePath(ConfigDir(), device));
+    next = saved ? *saved : g_view->GetProfile();
+    next.device = device;
+  }
+  next.enabled = g_generic.enabled;
+  g_view->SwitchProfile(std::move(next));
+  SaveNow();
+}
+
+void RemoveDeviceEq(const std::string &device) {
+  std::error_code ec;
+  std::filesystem::remove(apo::DeviceProfilePath(ConfigDir(), device), ec);
+  apo::Profile next = g_generic;
+  g_view->SwitchProfile(std::move(next));
+  SaveNow();
+}
+
+bool HasDeviceEq(const std::string &device) {
+  std::error_code ec;
+  return std::filesystem::exists(apo::DeviceProfilePath(ConfigDir(), device),
+                                 ec);
+}
+
+void FollowDefaultDevice() {
+  if (g_profilePath.empty())
+    return;
+  auto device = apo::DefaultOutputDevice();
+  std::string target =
+      device && HasDeviceEq(device->apoName) ? device->apoName : std::string();
+  const std::string &current = g_view->GetProfile().device;
+  if (target.empty() ? !current.empty() : !apo::SameDevice(current, target))
+    EditDevice(target);
+  else
+    WriteApoFile();
+}
+
+class DeviceWatcher : public IMMNotificationClient {
+public:
+  explicit DeviceWatcher(HWND hwnd) : hwnd_(hwnd) {}
+  ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
+  ULONG STDMETHODCALLTYPE Release() override { return --refs_; }
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override {
+    if (iid == __uuidof(IUnknown) || iid == __uuidof(IMMNotificationClient)) {
+      *out = static_cast<IMMNotificationClient *>(this);
+      AddRef();
+      return S_OK;
+    }
+    *out = nullptr;
+    return E_NOINTERFACE;
+  }
+  HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole role,
+                                                   LPCWSTR) override {
+    if (flow == eRender && role == eConsole)
+      Post();
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override {
+    Post();
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { return S_OK; }
+  HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { return S_OK; }
+  HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR,
+                                                   const PROPERTYKEY) override {
+    return S_OK;
+  }
+
+private:
+  void Post() { PostMessageW(hwnd_, kDevicesChanged, 0, 0); }
+  HWND hwnd_;
+  std::atomic<ULONG> refs_{1};
+};
+
+Microsoft::WRL::ComPtr<IMMDeviceEnumerator> g_deviceEnumerator;
+std::unique_ptr<DeviceWatcher> g_deviceWatcher;
+
+void WatchDevices(HWND hwnd) {
+  if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
+                              CLSCTX_ALL,
+                              IID_PPV_ARGS(&g_deviceEnumerator))))
+    return;
+  g_deviceWatcher = std::make_unique<DeviceWatcher>(hwnd);
+  g_deviceEnumerator->RegisterEndpointNotificationCallback(
+      g_deviceWatcher.get());
+}
+
+void StopWatchingDevices() {
+  if (g_deviceEnumerator && g_deviceWatcher)
+    g_deviceEnumerator->UnregisterEndpointNotificationCallback(
+        g_deviceWatcher.get());
+  g_deviceEnumerator.Reset();
+  g_deviceWatcher.reset();
 }
 
 void HandleAction(HWND hwnd, const apo::ViewAction &action);
@@ -124,11 +250,7 @@ void SetComparing(HWND hwnd, bool comparing) {
   if (g_comparing == comparing || g_profilePath.empty())
     return;
   g_comparing = comparing;
-  apo::Profile profile = g_view->GetProfile();
-  if (comparing)
-    profile.enabled = false;
-  apo::SaveConfig(g_profilePath.parent_path() / apo::kApoFile,
-                  apo::ToApoConfig(profile));
+  WriteApoFile();
   g_view->SetComparing(comparing);
   InvalidateRect(hwnd, nullptr, FALSE);
 }
@@ -785,29 +907,39 @@ void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
 
 void ShowDeviceMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   std::vector<apo::AudioDevice> devices = apo::ListOutputDevices();
-  const std::string &current = g_view->GetProfile().device;
+  std::string current = g_view->GetProfile().device;
   bool found = current.empty();
 
   HMENU menu = CreatePopupMenu();
   AppendMenuW(menu, MF_STRING | (current.empty() ? MF_CHECKED : 0), 1,
-              L"All devices");
+              L"Other devices (shared EQ)");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   for (size_t i = 0; i < devices.size(); ++i) {
     bool same = !current.empty() && apo::SameDevice(current, devices[i].apoName);
     found = found || same;
+    std::wstring label = devices[i].name;
+    if (HasDeviceEq(devices[i].apoName))
+      label += L"\tOwn EQ";
     AppendMenuW(menu, MF_STRING | (same ? MF_CHECKED : 0), 100 + i,
-                devices[i].name.c_str());
+                label.c_str());
   }
   if (!found)
     AppendMenuW(menu, MF_STRING | MF_CHECKED | MF_GRAYED, 0,
                 L"Saved device (not connected)");
+  if (!current.empty()) {
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, 2, L"Use the shared EQ on this device");
+  }
 
   UINT id = ShowMenu(hwnd, menu, anchor);
   if (id == 1)
-    g_view->SetDevice("");
+    EditDevice("");
+  else if (id == 2)
+    RemoveDeviceEq(current);
   else if (id >= 100 && id - 100 < devices.size() &&
            !apo::SameDevice(current, devices[id - 100].apoName))
-    g_view->SetDevice(devices[id - 100].apoName);
+    EditDevice(devices[id - 100].apoName);
+  InvalidateRect(hwnd, nullptr, FALSE);
 }
 
 void ShowChannelMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
@@ -947,6 +1079,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (!g_renderer.Initialize(hwnd) || !g_text.Initialize())
       return -1;
     g_view = CreateView(hwnd);
+    WatchDevices(hwnd);
+    FollowDefaultDevice();
     RefreshPresets();
     CheckConfig(hwnd);
     ApplyAppearance(hwnd);
@@ -1136,6 +1270,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   case WM_APP + 2:
     UpdateSpectrum(hwnd);
     return 0;
+  case kDevicesChanged:
+    if (KillTimer(hwnd, kSaveTimer))
+      SaveNow();
+    FollowDefaultDevice();
+    CheckConfig(hwnd);
+    InvalidateRect(hwnd, nullptr, FALSE);
+    return 0;
   case WM_TIMER:
     if (wp == kSpectrumTimer && g_capture) {
       if (g_view->SetSpectrum(g_capture->Bands(kSpectrumBands, apo::kCurveMinHz,
@@ -1189,6 +1330,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   case WM_DESTROY:
     KillTimer(hwnd, kSpectrumTimer);
+    StopWatchingDevices();
     g_capture.reset();
     g_tray.Remove();
     PostQuitMessage(0);
