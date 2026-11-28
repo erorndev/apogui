@@ -180,7 +180,7 @@ std::string SerializeConfig(const ApoConfig &config) {
     } else {
       out += std::get<std::string>(entry);
     }
-    out += '\n';
+    out += "\r\n";
   }
   return out;
 }

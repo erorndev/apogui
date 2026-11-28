@@ -23,8 +23,12 @@ add_subdirectory(vendor/yoga/yoga)
 add_library(apo_core
   src/core/ApoConfig.cpp
   src/core/ApoConfig.h
+  src/core/ApoInstall.cpp
+  src/core/ApoInstall.h
   src/core/Band.cpp
   src/core/Band.h
+  src/core/ConfigFile.cpp
+  src/core/ConfigFile.h
   src/dsp/Biquad.cpp
   src/dsp/Biquad.h
   src/dsp/Response.cpp

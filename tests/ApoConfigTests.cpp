@@ -62,17 +62,17 @@ TEST_CASE("Serializes to canonical text") {
   config.entries.emplace_back(Band{Band::Type::LowPass, 18000.0, 0.0, 0.71, false});
 
   REQUIRE(apo::SerializeConfig(config) ==
-          "Preamp: -3.5 dB\n"
-          "Channel: L\n"
-          "Filter 1: ON PK Fc 1000 Hz Gain 2.5 dB Q 1.41\n"
-          "Filter 2: OFF LPQ Fc 18000 Hz Q 0.71\n");
+          "Preamp: -3.5 dB\r\n"
+          "Channel: L\r\n"
+          "Filter 1: ON PK Fc 1000 Hz Gain 2.5 dB Q 1.41\r\n"
+          "Filter 2: OFF LPQ Fc 18000 Hz Q 0.71\r\n");
 }
 
 TEST_CASE("Parse and serialize round-trip") {
-  const char *text = "Preamp: -6.2 dB\n"
-                     "Include: other.txt\n"
-                     "Filter 1: ON PK Fc 105 Hz Gain -2.2 dB Q 0.7\n"
-                     "Filter 2: OFF HPQ Fc 20 Hz Q 0.71\n";
+  const char *text = "Preamp: -6.2 dB\r\n"
+                     "Include: other.txt\r\n"
+                     "Filter 1: ON PK Fc 105 Hz Gain -2.2 dB Q 0.7\r\n"
+                     "Filter 2: OFF HPQ Fc 20 Hz Q 0.71\r\n";
   ApoConfig config = apo::ParseConfig(text);
   REQUIRE(apo::SerializeConfig(config) == text);
   REQUIRE(apo::ParseConfig(apo::SerializeConfig(config)) == config);

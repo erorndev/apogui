@@ -2,6 +2,7 @@ add_executable(apo_core_tests
   ApoConfigTests.cpp
   BandTests.cpp
   BiquadTests.cpp
+  ConfigFileTests.cpp
 )
 target_link_libraries(apo_core_tests PRIVATE apo_core Catch2::Catch2WithMain)
 
