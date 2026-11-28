@@ -23,5 +23,8 @@ struct ImportResult {
 ApoConfig LoadResolved(const std::filesystem::path &file);
 ImportResult ImportProfile(const ApoConfig &resolved);
 std::optional<std::string> RunFirstTimeSetup(const std::filesystem::path &dir);
+bool UsesApoGui(const std::filesystem::path &dir);
+std::optional<std::string>
+PointConfigToApoGui(const std::filesystem::path &dir);
 
 }

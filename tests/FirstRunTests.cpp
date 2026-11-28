@@ -63,6 +63,18 @@ TEST_CASE("Import flags lines it can't represent") {
   REQUIRE(result.unsupported.size() == 2);
 }
 
+TEST_CASE("Detects when config.txt stops including apogui.txt") {
+  fs::path dir = FreshDir("uses");
+  Write(dir / "config.txt", "Include: peace.txt\r\n");
+  REQUIRE_FALSE(apo::UsesApoGui(dir));
+  REQUIRE_FALSE(apo::PointConfigToApoGui(dir));
+  REQUIRE(apo::UsesApoGui(dir));
+  REQUIRE(*apo::ReadTextFile(dir / "config.txt.apogui-backup") ==
+          "Include: peace.txt\r\n");
+  Write(dir / "config.txt", "# x\r\ninclude: APOGUI.TXT\r\n");
+  REQUIRE(apo::UsesApoGui(dir));
+}
+
 TEST_CASE("Import takes a leading channel") {
   apo::ApoConfig config =
       apo::ParseConfig("Channel: L R\r\n"

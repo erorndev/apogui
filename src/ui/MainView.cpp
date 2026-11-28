@@ -371,6 +371,13 @@ void MainView::BeginNameEdit(bool rename) {
   editor_->replaceAll = rename;
 }
 
+bool MainView::SetConfigWarning(bool warning) {
+  if (configWarning_ == warning)
+    return false;
+  configWarning_ = warning;
+  return true;
+}
+
 std::optional<ViewAction> MainView::TakeAction() {
   std::optional<ViewAction> action = std::move(action_);
   action_.reset();
@@ -503,6 +510,9 @@ bool MainView::PressButton(Button button) {
   case Button::Preamp:
     BeginEdit(0, Field::Preamp);
     break;
+  case Button::FixConfig:
+    action_ = ViewAction{ViewAction::Kind::FixConfig, anchor};
+    break;
   case Button::Clipping:
     Checkpoint();
     profile_.preventClipping = !profile_.preventClipping;
@@ -561,8 +571,26 @@ void MainView::DrawToolbar(ID2D1DeviceContext *ctx, Text &text) {
   float right = bar.right + kButtonPadding;
   right = DrawMenuButton(ctx, text, Button::Channel, 0.0f, right, centerY,
                          ChannelText(profile_.channel), palette_.label);
-  DrawMenuButton(ctx, text, Button::Device, 0.0f, right - theme::kSpaceSm,
-                 centerY, DeviceText(profile_.device), palette_.label);
+  right = DrawMenuButton(ctx, text, Button::Device, 0.0f,
+                         right - theme::kSpaceSm, centerY,
+                         DeviceText(profile_.device), palette_.label);
+
+  if (!configWarning_)
+    return;
+  std::wstring_view fix = L"Use ApoGUI";
+  float fixWidth =
+      text.Measure(fix, theme::kCaption) + kButtonPadding * 2.0f + 2.0f;
+  D2D1_RECT_F button = D2D1::RectF(
+      right - theme::kSpaceLg - fixWidth, centerY - kButtonHeight * 0.5f,
+      right - theme::kSpaceLg, centerY + kButtonHeight * 0.5f);
+  DrawButton(ctx, text, Button::FixConfig, button, fix, palette_.accent,
+             false);
+  std::wstring_view warning = L"Equalizer APO isn't using these settings";
+  float warningWidth = text.Measure(warning, theme::kCaption);
+  text.Draw(ctx, warning,
+            D2D1::RectF(button.left - warningWidth - 2.0f, button.top,
+                        button.left, button.bottom),
+            brushes_.Get(ctx, palette_.error), theme::kCaption);
 }
 
 void MainView::DrawPreampControls(ID2D1DeviceContext *ctx, Text &text,

@@ -17,7 +17,14 @@
 namespace apo {
 
 struct ViewAction {
-  enum class Kind { PresetMenu, DeviceMenu, ChannelMenu, SaveAs, Rename };
+  enum class Kind {
+    PresetMenu,
+    DeviceMenu,
+    ChannelMenu,
+    SaveAs,
+    Rename,
+    FixConfig
+  };
   Kind kind;
   D2D1_RECT_F anchor{};
   std::wstring name;
@@ -48,6 +55,7 @@ public:
   void SetDevice(const std::string &device);
   void SetChannel(const std::string &channel);
   void BeginNameEdit(bool rename);
+  bool SetConfigWarning(bool warning);
 
   std::optional<ViewAction> TakeAction();
   bool Dragging() const { return drag_.has_value(); }
@@ -75,7 +83,16 @@ private:
     bool rename = false;
   };
 
-  enum class Button { Add, Remove, Preset, Device, Channel, Preamp, Clipping };
+  enum class Button {
+    Add,
+    Remove,
+    Preset,
+    Device,
+    Channel,
+    Preamp,
+    Clipping,
+    FixConfig
+  };
 
   std::optional<size_t> HitTest(float x, float y) const;
   std::optional<Button> ButtonAt(float x, float y) const;
@@ -116,6 +133,7 @@ private:
   Palette palette_ = theme::kDark;
   bool stacked_ = false;
   bool edited_ = false;
+  bool configWarning_ = false;
   std::optional<size_t> selected_;
   std::optional<size_t> hovered_;
   std::optional<Drag> drag_;

@@ -197,6 +197,13 @@ void ShowError(HWND hwnd, const std::wstring &message) {
   MessageBoxW(hwnd, message.c_str(), L"ApoGUI", MB_OK | MB_ICONWARNING);
 }
 
+void CheckConfig(HWND hwnd) {
+  if (g_profilePath.empty())
+    return;
+  if (g_view->SetConfigWarning(!apo::UsesApoGui(g_profilePath.parent_path())))
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
 UINT ShowMenu(HWND hwnd, HMENU menu, const D2D1_RECT_F &anchor) {
   float scale = g_renderer.Dpi() / 96.0f;
   POINT p{static_cast<LONG>(anchor.left * scale),
@@ -404,6 +411,11 @@ void HandleAction(HWND hwnd, const apo::ViewAction &action) {
   case Kind::ChannelMenu:
     ShowChannelMenu(hwnd, action.anchor);
     break;
+  case Kind::FixConfig:
+    if (auto error = apo::PointConfigToApoGui(g_profilePath.parent_path()))
+      ShowError(hwnd, Widen(*error));
+    CheckConfig(hwnd);
+    break;
   case Kind::SaveAs:
     if (apo::SavePreset(PresetFolder(), action.name, g_view->GetProfile()))
       g_view->SetPresetName(action.name);
@@ -443,6 +455,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return -1;
     g_view = CreateView(hwnd);
     RefreshPresets();
+    CheckConfig(hwnd);
     ApplyAppearance(hwnd);
     SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                  SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
@@ -496,6 +509,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   }
   case WM_ACTIVATE:
+    if (LOWORD(wp) != WA_INACTIVE && g_view)
+      CheckConfig(hwnd);
     InvalidateRect(hwnd, nullptr, FALSE);
     break;
   case WM_SETTINGCHANGE:

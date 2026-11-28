@@ -110,6 +110,29 @@ std::optional<std::string> RunFirstTimeSetup(const std::filesystem::path &dir) {
   if (!SaveConfig(dir / kApoFile, ToApoConfig(imported.profile)))
     return "Couldn't write " + (dir / kApoFile).string();
 
+  return PointConfigToApoGui(dir);
+}
+
+bool UsesApoGui(const std::filesystem::path &dir) {
+  auto text = ReadTextFile(dir / kConfigFile);
+  if (!text)
+    return false;
+  std::string_view rest = *text;
+  while (!rest.empty()) {
+    size_t end = rest.find('\n');
+    std::string_view line = Trim(rest.substr(0, end));
+    rest = end == std::string_view::npos ? "" : rest.substr(end + 1);
+    auto include = ValueOf(line, "Include:");
+    if (include && ValueOf(*include, kApoFile) &&
+        include->size() == std::string_view(kApoFile).size())
+      return true;
+  }
+  return false;
+}
+
+std::optional<std::string>
+PointConfigToApoGui(const std::filesystem::path &dir) {
+  std::filesystem::path configPath = dir / kConfigFile;
   auto original = ReadTextFile(configPath);
   if (original && !std::filesystem::exists(dir / kBackupFile)) {
     if (!WriteTextFileAtomic(dir / kBackupFile, *original))
