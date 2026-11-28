@@ -25,6 +25,10 @@ add_library(apo_core
   src/core/ApoConfig.h
   src/core/Band.cpp
   src/core/Band.h
+  src/dsp/Biquad.cpp
+  src/dsp/Biquad.h
+  src/dsp/Response.cpp
+  src/dsp/Response.h
 )
 target_include_directories(apo_core PUBLIC src)
 target_link_libraries(apo_core PUBLIC nlohmann_json::nlohmann_json kissfft::kissfft)
