@@ -42,6 +42,9 @@ namespace apo
 
   D2D1_POINT_2F MarkerCenter(const CurvePlot &plot, const ApoConfig &config,
                              const Band &band);
+  std::vector<std::optional<D2D1_POINT_2F>>
+  MarkerCenters(const CurvePlot &plot, const ApoConfig &config,
+                const std::vector<Band> &bands);
 
   void DrawResponseCurve(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
                          const Palette &palette, const ApoConfig &config,

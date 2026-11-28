@@ -1,5 +1,29 @@
 #include "app/App.h"
 
+namespace
+{
+
+  std::wstring DownloadUpdate(const std::string &url,
+                              const std::filesystem::path &exe)
+  {
+    auto body = apo::HttpGet(url, apo::kMaxUpdateBytes);
+    if (!body || body->size() < 100000 || !body->starts_with("MZ"))
+      return L"Couldn't download the update. Try again later.";
+    std::filesystem::path fresh = exe;
+    fresh += L".new";
+    std::ofstream out(fresh, std::ios::binary | std::ios::trunc);
+    out.write(body->data(), static_cast<std::streamsize>(body->size()));
+    out.close();
+    if (!out) {
+      DeleteFileW(fresh.c_str());
+      return L"Couldn't save the update next to ApoGUI.exe. Check that the "
+             L"folder is writable.";
+    }
+    return {};
+  }
+
+}
+
 void CheckForUpdate(HWND hwnd, bool manual)
 {
   std::thread([hwnd, manual] {
@@ -32,35 +56,26 @@ void InstallUpdate(HWND hwnd)
   if (g_app.downloading)
     return;
   g_app.downloading = true;
-  std::thread([hwnd, url = g_app.update->downloadUrl] {
-    auto *body =
-        new std::optional<std::string>(apo::HttpGet(url, apo::kMaxUpdateBytes));
+  std::filesystem::path exe = ExePath();
+  std::thread([hwnd, exe, url = g_app.update->downloadUrl] {
+    auto *error = new std::wstring(DownloadUpdate(url, exe));
     if (!PostMessageW(hwnd, kUpdateDownloaded, 0,
-                      reinterpret_cast<LPARAM>(body)))
-      delete body;
+                      reinterpret_cast<LPARAM>(error)))
+      delete error;
   }).detach();
 }
 
-void FinishUpdate(HWND hwnd, const std::optional<std::string> &body)
+void FinishUpdate(HWND hwnd, const std::wstring &error)
 {
   g_app.downloading = false;
-  if (!body || body->size() < 100000 || !body->starts_with("MZ")) {
-    ShowError(hwnd, L"Couldn't download the update. Try again later.");
+  if (!error.empty()) {
+    ShowError(hwnd, error.c_str());
     return;
   }
   std::filesystem::path exe = ExePath();
   std::filesystem::path fresh = exe, retired = exe;
   fresh += L".new";
   retired += L".old";
-  {
-    std::ofstream out(fresh, std::ios::binary | std::ios::trunc);
-    out.write(body->data(), static_cast<std::streamsize>(body->size()));
-    if (!out) {
-      ShowError(hwnd, L"Couldn't save the update next to ApoGUI.exe. Check "
-                      L"that the folder is writable.");
-      return;
-    }
-  }
   DeleteFileW(retired.c_str());
   if (!MoveFileW(exe.c_str(), retired.c_str()) ||
       !MoveFileW(fresh.c_str(), exe.c_str())) {

@@ -164,7 +164,7 @@ void ShowAbout(HWND owner);
 void CheckForUpdate(HWND hwnd, bool manual);
 bool HasUpdate();
 void InstallUpdate(HWND hwnd);
-void FinishUpdate(HWND hwnd, const std::optional<std::string> &body);
+void FinishUpdate(HWND hwnd, const std::wstring &error);
 
 void AddPlugin(HWND hwnd);
 void ApplyPluginAction(HWND hwnd, size_t index, PluginAction action);

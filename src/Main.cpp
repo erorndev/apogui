@@ -325,9 +325,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return 0;
   }
   case kUpdateDownloaded: {
-    std::unique_ptr<std::optional<std::string>> body(
-        reinterpret_cast<std::optional<std::string> *>(lp));
-    FinishUpdate(hwnd, *body);
+    std::unique_ptr<std::wstring> error(reinterpret_cast<std::wstring *>(lp));
+    FinishUpdate(hwnd, *error);
     return 0;
   }
   case kPluginEdited: {

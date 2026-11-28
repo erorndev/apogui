@@ -257,18 +257,44 @@ namespace apo
       }
     }
 
+    std::vector<size_t> MarkerDrawOrder(size_t count, const CurveState &state)
+    {
+      std::vector<size_t> order;
+      for (size_t i = 0; i < count; ++i) {
+        if (state.selected != i && state.hovered != i)
+          order.push_back(i);
+      }
+      if (state.hovered && *state.hovered < count &&
+          state.hovered != state.selected)
+        order.push_back(*state.hovered);
+      if (state.selected && *state.selected < count)
+        order.push_back(*state.selected);
+      return order;
+    }
+
     void DrawMarkers(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
                      const Palette &palette, const ApoConfig &config,
                      const CurvePlot &plot, const CurveState &state)
     {
       if (!state.markers)
         return;
-      for (size_t current = 0; current < state.markers->size(); ++current) {
+      std::vector<std::optional<D2D1_POINT_2F>> centers =
+          MarkerCenters(plot, config, *state.markers);
+      for (size_t current : MarkerDrawOrder(centers.size(), state)) {
         const Band *band = &(*state.markers)[current];
-        if (band->frequencyHz < kCurveMinHz || band->frequencyHz > kCurveMaxHz)
+        if (!centers[current])
           continue;
 
-        D2D1_POINT_2F center = MarkerCenter(plot, config, *band);
+        D2D1_POINT_2F center = *centers[current];
+        D2D1_POINT_2F onCurve = MarkerCenter(plot, config, *band);
+        if (std::abs(onCurve.y - center.y) > 0.5f) {
+          float edge = center.y +
+                       (onCurve.y > center.y ? kMarkerRadius : -kMarkerRadius);
+          ctx->DrawLine(D2D1::Point2F(center.x, edge), onCurve,
+                        brushes.Get(ctx, palette.secondaryLabel), 1.0f);
+          ctx->FillEllipse(D2D1::Ellipse(onCurve, 2.0f, 2.0f),
+                           brushes.Get(ctx, palette.secondaryLabel));
+        }
         D2D1_ELLIPSE circle =
             D2D1::Ellipse(center, kMarkerRadius, kMarkerRadius);
         D2D1_RECT_F label =
@@ -374,6 +400,46 @@ namespace apo
     float y = plot.Y(ResponseDb(config, band.frequencyHz, kSampleRate));
     return D2D1::Point2F(plot.X(band.frequencyHz),
                          std::clamp(y, plot.area.top, plot.area.bottom));
+  }
+
+  std::vector<std::optional<D2D1_POINT_2F>>
+  MarkerCenters(const CurvePlot &plot, const ApoConfig &config,
+                const std::vector<Band> &bands)
+  {
+    constexpr float kSpacing = kMarkerRadius * 2.0f + 2.0f;
+    std::vector<std::optional<D2D1_POINT_2F>> centers(bands.size());
+    std::vector<size_t> byX;
+    for (size_t i = 0; i < bands.size(); ++i) {
+      if (bands[i].frequencyHz < kCurveMinHz ||
+          bands[i].frequencyHz > kCurveMaxHz)
+        continue;
+      centers[i] = MarkerCenter(plot, config, bands[i]);
+      byX.push_back(i);
+    }
+    std::ranges::stable_sort(byX, {}, [&](size_t i) { return centers[i]->x; });
+
+    std::vector<D2D1_POINT_2F> placed;
+    auto collides = [&](D2D1_POINT_2F p) {
+      return std::ranges::any_of(placed, [&](D2D1_POINT_2F q) {
+        float dx = p.x - q.x, dy = p.y - q.y;
+        return dx * dx + dy * dy < kSpacing * kSpacing;
+      });
+    };
+    for (size_t i : byX) {
+      D2D1_POINT_2F base = *centers[i];
+      D2D1_POINT_2F best = base;
+      for (int step = 1; collides(best) && step <= 6; ++step) {
+        float up = base.y - kSpacing * step;
+        float down = base.y + kSpacing * step;
+        if (up >= plot.area.top && !collides({base.x, up}))
+          best.y = up;
+        else if (down <= plot.area.bottom && !collides({base.x, down}))
+          best.y = down;
+      }
+      centers[i] = best;
+      placed.push_back(best);
+    }
+    return centers;
   }
 
   void DrawResponseCurve(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,

@@ -20,14 +20,18 @@ namespace apo
   {
     CurvePlot plot = CurvePlot::For(AbsoluteRect(curve_), rangeDb_);
     if (plot.Valid()) {
-      for (size_t i = Bands().size(); i-- > 0;) {
-        const Band &band = Bands()[i];
-        if (band.frequencyHz < kCurveMinHz || band.frequencyHz > kCurveMaxHz)
-          continue;
-        D2D1_POINT_2F c = MarkerCenter(plot, config_, band);
-        float dx = x - c.x;
-        float dy = y - c.y;
-        if (dx * dx + dy * dy <= kMarkerHitRadius * kMarkerHitRadius)
+      auto centers = MarkerCenters(plot, config_, Bands());
+      auto hits = [&](size_t i) {
+        if (i >= centers.size() || !centers[i])
+          return false;
+        float dx = x - centers[i]->x;
+        float dy = y - centers[i]->y;
+        return dx * dx + dy * dy <= kMarkerHitRadius * kMarkerHitRadius;
+      };
+      if (selected_ && hits(*selected_))
+        return selected_;
+      for (size_t i = centers.size(); i-- > 0;) {
+        if (hits(i))
           return i;
       }
     }
