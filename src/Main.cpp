@@ -1392,8 +1392,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   }
   case WM_SIZE:
     g_renderer.Resize(LOWORD(lp), HIWORD(lp));
-    if (g_view)
+    if (g_view) {
       UpdateSpectrum(hwnd);
+      if (wp != SIZE_MINIMIZED && IsWindowVisible(hwnd)) {
+        Draw(hwnd);
+        ValidateRect(hwnd, nullptr);
+      }
+    }
     return 0;
   case WM_MOUSEMOVE: {
     bool cleared = g_titleBar.SetHovered(apo::CaptionButton::None);

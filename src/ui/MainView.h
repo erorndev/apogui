@@ -149,7 +149,7 @@ private:
                   bool chevron);
   float DrawMenuButton(ID2D1DeviceContext *ctx, Text &text, Button button,
                        float x, float right, float centerY,
-                       std::wstring_view label, Color ink);
+                       std::wstring_view label, Color ink, float minX = 0.0f);
   void DrawToolbar(ID2D1DeviceContext *ctx, Text &text);
   void DrawPreampControls(ID2D1DeviceContext *ctx, Text &text,
                           const D2D1_RECT_F &header);

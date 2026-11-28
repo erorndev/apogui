@@ -863,14 +863,27 @@ void MainView::DrawButton(ID2D1DeviceContext *ctx, Text &text, Button button,
 float MainView::DrawMenuButton(ID2D1DeviceContext *ctx, Text &text,
                                Button button, float x, float right,
                                float centerY, std::wstring_view label,
-                               Color ink) {
-  float width = text.Measure(label, theme::kBody) + kChevronWidth +
-                kButtonPadding * 2.0f + 2.0f;
+                               Color ink, float minX) {
+  float chrome = kChevronWidth + kButtonPadding * 2.0f + 2.0f;
+  std::wstring shown(label);
+  if (right > 0.0f && minX > 0.0f) {
+    float available = right - minX - chrome;
+    if (available < text.Measure(L"W…", theme::kBody))
+      return right;
+    std::wstring base(label);
+    while (base.size() > 1 && text.Measure(shown, theme::kBody) > available) {
+      base.pop_back();
+      while (base.size() > 1 && base.back() == L' ')
+        base.pop_back();
+      shown = base + L"…";
+    }
+  }
+  float width = text.Measure(shown, theme::kBody) + chrome;
   if (right > 0.0f)
     x = right - width;
   D2D1_RECT_F rect = D2D1::RectF(x, centerY - kButtonHeight * 0.5f, x + width,
                                  centerY + kButtonHeight * 0.5f);
-  DrawButton(ctx, text, button, rect, label, ink, true);
+  DrawButton(ctx, text, button, rect, shown, ink, true);
   return x;
 }
 
@@ -947,11 +960,12 @@ void MainView::DrawToolbar(ID2D1DeviceContext *ctx, Text &text) {
               brushes_.Get(ctx, palette_.accent), theme::kCaption);
   }
 
+  float minX = power.right + theme::kSpaceSm;
   right = DrawMenuButton(ctx, text, Button::Channel, 0.0f, right, centerY,
-                         ChannelText(channel_), palette_.label);
+                         ChannelText(channel_), palette_.label, minX);
   right = DrawMenuButton(ctx, text, Button::Device, 0.0f,
                          right - theme::kSpaceSm, centerY,
-                         DeviceText(profile_.device), palette_.label);
+                         DeviceText(profile_.device), palette_.label, minX);
 
   if (!configWarning_)
     return;
