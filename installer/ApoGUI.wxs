@@ -25,7 +25,8 @@
     <StandardDirectory Id="ProgramMenuFolder" />
 
     <Feature Id="Main">
-      <Component Id="App" Directory="INSTALLFOLDER">
+      <Component Id="App" Directory="INSTALLFOLDER"
+                 Guid="4DEC7A70-F47E-4544-9256-EE09A2D3E858">
         <File Id="ApoGUI.exe" Source="$(var.ExePath)" />
         <RegistryValue Root="HKCU" Key="Software\ApoGUI" Name="Installed"
                        Type="integer" Value="1" KeyPath="yes" />
