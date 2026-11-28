@@ -5,6 +5,7 @@
 TEST_CASE("Settings round-trip hotkeys") {
   apo::Settings settings;
   settings.power = apo::Hotkey{3, 0x45, {}};
+  settings.showSpectrum = false;
   apo::SetPresetHotkey(settings, "Rock", apo::Hotkey{2, 0x31, {}});
   apo::SetPresetHotkey(settings, "Vocal: soft", apo::Hotkey{6, 0x70, {}});
 

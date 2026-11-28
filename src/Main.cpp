@@ -5,6 +5,8 @@
 #include "core/Presets.h"
 #include "core/Settings.h"
 #include "ui/Channels.h"
+#include "ui/LoopbackCapture.h"
+#include "ui/ResponseCurve.h"
 #include "core/FirstRun.h"
 #include "core/Profile.h"
 #include "ui/Appearance.h"
@@ -62,6 +64,9 @@ constexpr UINT_PTR kSaveTimer = 1;
 constexpr UINT kSaveDelayMs = 300;
 
 std::filesystem::path g_profilePath;
+constexpr UINT_PTR kSpectrumTimer = 2;
+constexpr UINT kSpectrumIntervalMs = 33;
+constexpr size_t kSpectrumBands = 160;
 
 std::unique_ptr<apo::MainView> CreateView(HWND hwnd) {
   std::filesystem::path path = g_profileArg;
@@ -462,6 +467,25 @@ void SaveSettingsAndHotkeys(HWND hwnd) {
   ShowError(hwnd, message);
 }
 
+std::unique_ptr<apo::LoopbackCapture> g_capture;
+
+void UpdateSpectrum(HWND hwnd) {
+  bool want = g_settings.showSpectrum && IsWindowVisible(hwnd) &&
+              !IsIconic(hwnd);
+  if (want) {
+    if (!g_capture)
+      g_capture = std::make_unique<apo::LoopbackCapture>();
+    g_capture->SetActive(true);
+    SetTimer(hwnd, kSpectrumTimer, kSpectrumIntervalMs, nullptr);
+  } else {
+    if (g_capture)
+      g_capture->SetActive(false);
+    KillTimer(hwnd, kSpectrumTimer);
+    if (g_view->SetSpectrum({}))
+      InvalidateRect(hwnd, nullptr, FALSE);
+  }
+}
+
 bool StartsWithWindows() {
   return RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ,
                       nullptr, nullptr, nullptr) == ERROR_SUCCESS;
@@ -552,6 +576,7 @@ void ShowTrayMenu(HWND hwnd) {
 enum MoreCommand : UINT {
   kMoreStartup = 1,
   kMorePowerHotkey,
+  kMoreSpectrum,
   kMoreExit,
 };
 
@@ -563,6 +588,8 @@ void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   if (g_settings.power)
     power += L"\t" + HotkeyText(*g_settings.power);
   AppendMenuW(menu, MF_STRING, kMorePowerHotkey, power.c_str());
+  AppendMenuW(menu, MF_STRING | (g_settings.showSpectrum ? MF_CHECKED : 0),
+              kMoreSpectrum, L"Show live spectrum");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, kMoreExit, L"Exit ApoGUI");
 
@@ -575,6 +602,11 @@ void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   case kMorePowerHotkey:
     g_captureTarget = std::string();
     g_view->BeginHotkeyCapture(L"turning the equalizer on or off");
+    break;
+  case kMoreSpectrum:
+    g_settings.showSpectrum = !g_settings.showSpectrum;
+    apo::SaveSettings(SettingsPath(), g_settings);
+    UpdateSpectrum(hwnd);
     break;
   case kMoreExit:
     g_quitting = true;
@@ -915,6 +947,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   }
   case WM_SIZE:
     g_renderer.Resize(LOWORD(lp), HIWORD(lp));
+    if (g_view)
+      UpdateSpectrum(hwnd);
     return 0;
   case WM_MOUSEMOVE: {
     bool cleared = g_titleBar.SetHovered(apo::CaptionButton::None);
@@ -984,7 +1018,19 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     AfterInput(hwnd, g_view->OnDoubleClick(ToDips(GET_X_LPARAM(lp)),
                                            ViewY(GET_Y_LPARAM(lp))));
     return 0;
+  case WM_SHOWWINDOW:
+    PostMessageW(hwnd, WM_APP + 2, 0, 0);
+    break;
+  case WM_APP + 2:
+    UpdateSpectrum(hwnd);
+    return 0;
   case WM_TIMER:
+    if (wp == kSpectrumTimer && g_capture) {
+      if (g_view->SetSpectrum(g_capture->Bands(kSpectrumBands, apo::kCurveMinHz,
+                                               apo::kCurveMaxHz)))
+        InvalidateRect(hwnd, nullptr, FALSE);
+      return 0;
+    }
     if (wp == kSaveTimer) {
       KillTimer(hwnd, kSaveTimer);
       SaveNow();
@@ -1029,6 +1075,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     Draw(hwnd);
     return 0;
   case WM_DESTROY:
+    KillTimer(hwnd, kSpectrumTimer);
+    g_capture.reset();
     g_tray.Remove();
     PostQuitMessage(0);
     return 0;

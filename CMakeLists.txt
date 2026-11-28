@@ -52,6 +52,8 @@ add_library(apo_core
   src/dsp/Biquad.h
   src/dsp/Response.cpp
   src/dsp/Response.h
+  src/dsp/Spectrum.cpp
+  src/dsp/Spectrum.h
 )
 target_include_directories(apo_core PUBLIC src)
 target_link_libraries(apo_core PUBLIC ryml::ryml kissfft::kissfft ole32 propsys)
@@ -66,6 +68,8 @@ add_executable(ApoGUI WIN32
   src/ui/Brushes.h
   src/ui/Layout.cpp
   src/ui/Layout.h
+  src/ui/LoopbackCapture.cpp
+  src/ui/LoopbackCapture.h
   src/ui/MainView.cpp
   src/ui/MainView.h
   src/ui/Renderer.cpp

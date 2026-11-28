@@ -20,6 +20,8 @@ constexpr double kSampleRate = 48000.0;
 constexpr float kAxisWidth = 32.0f;
 constexpr float kLabelHeight = 20.0f;
 constexpr float kSelectionRing = 4.0f;
+constexpr float kSpectrumFloorDb = -90.0f;
+constexpr float kSpectrumAlpha = 0.10f;
 
 constexpr double kGridHz[] = {20,   50,   100,  200,   500,
                               1000, 2000, 5000, 10000, 20000};
@@ -111,6 +113,40 @@ void DrawCurve(ID2D1DeviceContext *ctx, Brushes &brushes,
     lineSink->Close();
     ctx->DrawGeometry(line.Get(), brushes.Get(ctx, palette.accent), 2.0f);
   }
+}
+
+void DrawSpectrum(ID2D1DeviceContext *ctx, Brushes &brushes,
+                  const Palette &palette, const std::vector<float> &bands,
+                  const CurvePlot &plot) {
+  if (bands.size() < 2)
+    return;
+  float width = plot.area.right - plot.area.left;
+  float height = plot.area.bottom - plot.area.top;
+  auto y = [&](float db) {
+    float t = std::clamp((db - kSpectrumFloorDb) / -kSpectrumFloorDb, 0.0f,
+                         1.0f);
+    return plot.area.bottom - t * height;
+  };
+
+  ComPtr<ID2D1Factory> factory;
+  ctx->GetFactory(&factory);
+  ComPtr<ID2D1PathGeometry> path;
+  ComPtr<ID2D1GeometrySink> sink;
+  if (FAILED(factory->CreatePathGeometry(&path)) || FAILED(path->Open(&sink)))
+    return;
+  sink->BeginFigure(D2D1::Point2F(plot.area.left, plot.area.bottom),
+                    D2D1_FIGURE_BEGIN_FILLED);
+  for (size_t i = 0; i < bands.size(); ++i) {
+    float x = plot.area.left +
+              width * (static_cast<float>(i) + 0.5f) /
+                  static_cast<float>(bands.size());
+    sink->AddLine(D2D1::Point2F(x, y(bands[i])));
+  }
+  sink->AddLine(D2D1::Point2F(plot.area.right, plot.area.bottom));
+  sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+  sink->Close();
+  ctx->FillGeometry(path.Get(),
+                    brushes.Get(ctx, {palette.label.rgb, kSpectrumAlpha}));
 }
 
 void DrawReference(ID2D1DeviceContext *ctx, Brushes &brushes,
@@ -221,6 +257,8 @@ void DrawResponseCurve(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
   DrawAxes(ctx, text, brushes, palette, plot, rect);
 
   ctx->PushAxisAlignedClip(plot.area, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+  if (state.spectrum)
+    DrawSpectrum(ctx, brushes, palette, *state.spectrum, plot);
   if (state.reference)
     DrawReference(ctx, brushes, palette, *state.reference, plot);
   DrawCurve(ctx, brushes, palette, config, plot);

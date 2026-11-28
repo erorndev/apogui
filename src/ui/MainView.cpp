@@ -48,6 +48,8 @@ constexpr double kMaxPreampDb = 20.0;
 constexpr double kMaxDelayMs = 1000.0;
 constexpr double kExpandFactor = 1.25;
 constexpr double kShiftOctaves = 1.0 / 3.0;
+constexpr float kSpectrumFloorDb = -90.0f;
+constexpr float kSpectrumDecayDb = 1.5f;
 constexpr wchar_t kChevronGlyph[] = L"";
 constexpr wchar_t kCheckGlyph[] = L"";
 constexpr wchar_t kMoreGlyph[] = L"";
@@ -500,6 +502,24 @@ void MainView::SetDevice(const std::string &device) {
   Checkpoint();
   profile_.device = device;
   Refresh();
+}
+
+bool MainView::SetSpectrum(const std::vector<float> &bands) {
+  if (bands.empty()) {
+    bool had = !spectrum_.empty();
+    spectrum_.clear();
+    return had;
+  }
+  if (spectrum_.size() != bands.size())
+    spectrum_.assign(bands.size(), kSpectrumFloorDb);
+  bool visible = false;
+  for (size_t i = 0; i < bands.size(); ++i) {
+    spectrum_[i] = std::max(bands[i], spectrum_[i] - kSpectrumDecayDb);
+    visible = visible || spectrum_[i] > kSpectrumFloorDb;
+  }
+  bool redraw = visible || spectrumVisible_;
+  spectrumVisible_ = visible;
+  return redraw;
 }
 
 void MainView::ApplyBulk(BulkOp op) {
@@ -1047,7 +1067,8 @@ void MainView::Draw(ID2D1DeviceContext *ctx, Text &text) {
   DrawResponseCurve(ctx, text, brushes_, curvePalette, config_,
                     AbsoluteRect(curve_),
                     CurveState{selected_, hovered_, &Bands(),
-                               reference_ ? &*reference_ : nullptr});
+                               reference_ ? &*reference_ : nullptr,
+                               spectrum_.empty() ? nullptr : &spectrum_});
   DrawSeparator(ctx);
   DrawBandList(ctx, text);
   if (editor_)

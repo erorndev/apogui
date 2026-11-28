@@ -62,6 +62,7 @@ public:
   void SetDevice(const std::string &device);
   enum class BulkOp { Flatten, Expand, Compress, ShiftUp, ShiftDown, Clear };
   void ApplyBulk(BulkOp op);
+  bool SetSpectrum(const std::vector<float> &bands);
   const std::vector<Band> &CurrentBands() const { return Bands(); }
   void SetChannel(const std::string &channel);
   const std::string &Channel() const { return channel_; }
@@ -160,6 +161,8 @@ private:
   Profile profile_;
   ApoConfig config_;
   std::optional<ApoConfig> reference_;
+  std::vector<float> spectrum_;
+  bool spectrumVisible_ = false;
   std::string channel_;
   std::wstring message_;
   Palette palette_ = theme::kDark;
