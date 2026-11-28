@@ -175,7 +175,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   }
   case WM_KEYDOWN:
-    AfterInput(hwnd, g_view->OnKey(wp, GetKeyState(VK_SHIFT) < 0));
+    AfterInput(hwnd, g_view->OnKey(wp, GetKeyState(VK_SHIFT) < 0,
+                                   GetKeyState(VK_CONTROL) < 0));
     return 0;
   case WM_CHAR:
     AfterInput(hwnd, g_view->OnChar(static_cast<wchar_t>(wp)));

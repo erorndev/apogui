@@ -28,7 +28,7 @@ public:
   bool OnMouseDown(float x, float y);
   bool OnMouseUp();
   bool OnWheel(float x, float y, float notches);
-  bool OnKey(WPARAM key, bool shift);
+  bool OnKey(WPARAM key, bool shift, bool ctrl);
   bool OnChar(wchar_t c);
   bool OnDoubleClick(float x, float y);
 
@@ -43,6 +43,7 @@ private:
     float startY;
     double startHz;
     double startGain;
+    bool moved = false;
   };
 
   enum class Field { Frequency, Gain, Q };
@@ -55,7 +56,20 @@ private:
     std::wstring error;
   };
 
+  enum class Button { Add, Remove };
+
   std::optional<size_t> HitTest(float x, float y) const;
+  std::optional<Button> ButtonAt(float x, float y) const;
+  D2D1_RECT_F ButtonRect(Button button) const;
+  void Checkpoint();
+  bool Undo();
+  bool Redo();
+  void AddBand(double frequencyHz);
+  void RemoveSelected();
+  void CycleType(size_t band);
+  void RebuildRows();
+  void Refresh();
+  void DrawButtons(ID2D1DeviceContext *ctx, Text &text);
   std::optional<Field> FieldAt(size_t row, float x) const;
   void BeginEdit(size_t band, Field field);
   bool CommitEdit();
@@ -76,6 +90,9 @@ private:
   std::optional<size_t> hovered_;
   std::optional<Drag> drag_;
   std::optional<Editor> editor_;
+  std::optional<Button> hoveredButton_;
+  std::vector<Profile> undo_;
+  std::vector<Profile> redo_;
   Brushes brushes_;
   YogaTree root_;
   YGNodeRef chartColumn_ = nullptr;
