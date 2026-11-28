@@ -162,6 +162,7 @@ private:
   ApoConfig config_;
   std::optional<ApoConfig> reference_;
   std::vector<float> spectrum_;
+  double rangeDb_ = 15.0;
   bool spectrumVisible_ = false;
   std::string channel_;
   std::wstring message_;

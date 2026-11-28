@@ -15,7 +15,10 @@ using Microsoft::WRL::ComPtr;
 namespace apo {
 namespace {
 
-constexpr double kRangeDb = 15.0;
+constexpr double kMinRangeDb = 15.0;
+constexpr double kMaxRangeDb = 60.0;
+constexpr double kRangeStepDb = 15.0;
+constexpr int kFitSamples = 256;
 constexpr double kSampleRate = 48000.0;
 constexpr float kAxisWidth = 32.0f;
 constexpr float kLabelHeight = 20.0f;
@@ -56,7 +59,9 @@ void DrawAxes(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
                         plot.area.right, plot.area.bottom + kLabelHeight),
             label, theme::kCaptionRight);
 
-  for (int db = -15; db <= 15; db += 5) {
+  int range = static_cast<int>(plot.rangeDb);
+  int step = range / 3;
+  for (int db = -range; db <= range; db += step) {
     float y = plot.Y(db);
     ctx->DrawLine(D2D1::Point2F(plot.area.left, y),
                   D2D1::Point2F(plot.area.right, y), db == 0 ? zero : grid);
@@ -208,11 +213,26 @@ void DrawMarkers(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
 
 }
 
-CurvePlot CurvePlot::For(const D2D1_RECT_F &rect) {
+CurvePlot CurvePlot::For(const D2D1_RECT_F &rect, double rangeDb) {
   return {D2D1::RectF(rect.left + kAxisWidth + theme::kSpaceSm,
                       rect.top + kLabelHeight * 1.5f,
                       rect.right - kMarkerRadius - kSelectionRing,
-                      rect.bottom - kLabelHeight)};
+                      rect.bottom - kLabelHeight),
+          rangeDb};
+}
+
+double FitRangeDb(const ApoConfig &config, const ApoConfig *reference) {
+  double peak = 0.0;
+  for (int i = 0; i <= kFitSamples; ++i) {
+    double hz = kCurveMinHz *
+                std::pow(kCurveMaxHz / kCurveMinHz,
+                         static_cast<double>(i) / kFitSamples);
+    peak = std::max(peak, std::abs(ResponseDb(config, hz, kSampleRate)));
+    if (reference)
+      peak = std::max(peak, std::abs(ResponseDb(*reference, hz, kSampleRate)));
+  }
+  double range = std::ceil(peak / kRangeStepDb) * kRangeStepDb;
+  return std::clamp(range, kMinRangeDb, kMaxRangeDb);
 }
 
 bool CurvePlot::Valid() const {
@@ -228,7 +248,7 @@ float CurvePlot::X(double hz) const {
 float CurvePlot::Y(double db) const {
   float mid = (area.top + area.bottom) * 0.5f;
   float half = (area.bottom - area.top) * 0.5f;
-  return mid - static_cast<float>(db / kRangeDb) * half;
+  return mid - static_cast<float>(db / rangeDb) * half;
 }
 
 double CurvePlot::HzAt(float x) const {
@@ -237,7 +257,7 @@ double CurvePlot::HzAt(float x) const {
 }
 
 double CurvePlot::DbPerPixel() const {
-  return 2.0 * kRangeDb / (area.bottom - area.top);
+  return 2.0 * rangeDb / (area.bottom - area.top);
 }
 
 D2D1_POINT_2F MarkerCenter(const CurvePlot &plot, const ApoConfig &config,
@@ -250,7 +270,7 @@ D2D1_POINT_2F MarkerCenter(const CurvePlot &plot, const ApoConfig &config,
 void DrawResponseCurve(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
                        const Palette &palette, const ApoConfig &config,
                        const D2D1_RECT_F &rect, const CurveState &state) {
-  CurvePlot plot = CurvePlot::For(rect);
+  CurvePlot plot = CurvePlot::For(rect, state.rangeDb);
   if (!plot.Valid())
     return;
 

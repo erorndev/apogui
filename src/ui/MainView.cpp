@@ -326,6 +326,8 @@ void MainView::UpdateCurve() {
   reference_.reset();
   if (!channel_.empty())
     reference_ = ResponseConfig(profile_, "");
+  double fit = FitRangeDb(config_, reference_ ? &*reference_ : nullptr);
+  rangeDb_ = drag_ ? std::max(rangeDb_, fit) : fit;
 }
 
 std::vector<Band> &MainView::Bands() {
@@ -610,7 +612,7 @@ void MainView::Arrange(float width, float height) {
 }
 
 std::optional<size_t> MainView::HitTest(float x, float y) const {
-  CurvePlot plot = CurvePlot::For(AbsoluteRect(curve_));
+  CurvePlot plot = CurvePlot::For(AbsoluteRect(curve_), rangeDb_);
   if (plot.Valid()) {
     for (size_t i = Bands().size(); i-- > 0;) {
       const Band &band = Bands()[i];
@@ -633,7 +635,7 @@ std::optional<size_t> MainView::HitTest(float x, float y) const {
 bool MainView::OnMouseMove(float x, float y) {
   if (drag_) {
     Band &band = Bands()[drag_->band];
-    CurvePlot plot = CurvePlot::For(AbsoluteRect(curve_));
+    CurvePlot plot = CurvePlot::For(AbsoluteRect(curve_), rangeDb_);
     band.frequencyHz = std::clamp(
         plot.HzAt(plot.X(drag_->startHz) + (x - drag_->startX)), kCurveMinHz,
         kCurveMaxHz);
@@ -674,7 +676,7 @@ bool MainView::OnMouseDown(float x, float y) {
   if (!hit)
     return true;
 
-  CurvePlot plot = CurvePlot::For(AbsoluteRect(curve_));
+  CurvePlot plot = CurvePlot::For(AbsoluteRect(curve_), rangeDb_);
   if (plot.Valid() && Contains(AbsoluteRect(curve_), x, y)) {
     const Band &band = Bands()[*hit];
     Checkpoint();
@@ -956,6 +958,7 @@ bool MainView::OnMouseUp() {
   if (!drag_->moved && !undo_.empty())
     undo_.pop_back();
   drag_.reset();
+  UpdateCurve();
   return true;
 }
 
@@ -1068,7 +1071,8 @@ void MainView::Draw(ID2D1DeviceContext *ctx, Text &text) {
                     AbsoluteRect(curve_),
                     CurveState{selected_, hovered_, &Bands(),
                                reference_ ? &*reference_ : nullptr,
-                               spectrum_.empty() ? nullptr : &spectrum_});
+                               spectrum_.empty() ? nullptr : &spectrum_,
+                               rangeDb_});
   DrawSeparator(ctx);
   DrawBandList(ctx, text);
   if (editor_)
@@ -1430,7 +1434,7 @@ bool MainView::OnDoubleClick(float x, float y) {
   bool inCurve = Contains(AbsoluteRect(curve_), x, y);
   std::optional<size_t> hit = HitTest(x, y);
   if (!hit) {
-    CurvePlot plot = CurvePlot::For(AbsoluteRect(curve_));
+    CurvePlot plot = CurvePlot::For(AbsoluteRect(curve_), rangeDb_);
     if (!inCurve || !plot.Valid() || !Contains(plot.area, x, y))
       return false;
     AddBand(std::clamp(plot.HzAt(x), kCurveMinHz, kCurveMaxHz));
