@@ -56,6 +56,7 @@ public:
   void SetChannel(const std::string &channel);
   void BeginNameEdit(bool rename);
   bool SetConfigWarning(bool warning);
+  void SetEnabled(bool enabled);
 
   std::optional<ViewAction> TakeAction();
   bool Dragging() const { return drag_.has_value(); }
@@ -91,7 +92,8 @@ private:
     Channel,
     Preamp,
     Clipping,
-    FixConfig
+    FixConfig,
+    Power
   };
 
   std::optional<size_t> HitTest(float x, float y) const;

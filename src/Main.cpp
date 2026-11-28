@@ -11,6 +11,7 @@
 #include "ui/Renderer.h"
 #include "ui/Text.h"
 #include "ui/TitleBar.h"
+#include "ui/TrayIcon.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -106,6 +107,29 @@ void SaveNow() {
 
 void HandleAction(HWND hwnd, const apo::ViewAction &action);
 
+apo::TrayIcon g_tray;
+bool g_quitting = false;
+UINT g_taskbarCreated = 0;
+
+std::wstring TrayTip() {
+  std::wstring preset = g_view->PresetName();
+  std::wstring tip = L"ApoGUI";
+  if (!preset.empty())
+    tip += L": " + preset;
+  if (!g_view->GetProfile().enabled)
+    tip += L" (off)";
+  return tip;
+}
+
+void AddTray(HWND hwnd) {
+  HICON icon = static_cast<HICON>(LoadImageW(
+      GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON,
+      GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
+  if (!icon)
+    icon = LoadIcon(nullptr, IDI_APPLICATION);
+  g_tray.Add(hwnd, icon, TrayTip());
+}
+
 void AfterInput(HWND hwnd, bool redraw) {
   if (auto action = g_view->TakeAction()) {
     InvalidateRect(hwnd, nullptr, FALSE);
@@ -117,6 +141,7 @@ void AfterInput(HWND hwnd, bool redraw) {
     SetTimer(hwnd, kSaveTimer, kSaveDelayMs, nullptr);
   if (redraw)
     InvalidateRect(hwnd, nullptr, FALSE);
+  g_tray.Update(TrayTip());
 }
 
 float ToDips(int pixels) {
@@ -326,6 +351,70 @@ void ExportFile(HWND hwnd) {
     ShowError(hwnd, L"Couldn't write " + path->wstring());
 }
 
+void ApplyPreset(HWND hwnd, const std::wstring &name) {
+  if (auto preset = apo::LoadPreset(PresetFolder(), name))
+    g_view->LoadPreset(*preset, name);
+  else
+    ShowError(hwnd, L"Couldn't read the preset " + name + L".");
+}
+
+void ShowWindowFromTray(HWND hwnd) {
+  ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+  SetForegroundWindow(hwnd);
+}
+
+enum TrayCommand : UINT {
+  kTrayOpen = 1,
+  kTrayPower,
+  kTrayExit,
+  kTrayFirstPreset = 1000,
+};
+
+void ShowTrayMenu(HWND hwnd) {
+  std::vector<std::wstring> names = g_profilePath.empty()
+                                        ? std::vector<std::wstring>{}
+                                        : apo::ListPresets(PresetFolder());
+  std::wstring current = g_view->PresetName();
+
+  HMENU presets = CreatePopupMenu();
+  for (size_t i = 0; i < names.size(); ++i)
+    AppendMenuW(presets, MF_STRING | (names[i] == current ? MF_CHECKED : 0),
+                kTrayFirstPreset + i, names[i].c_str());
+  if (names.empty())
+    AppendMenuW(presets, MF_STRING | MF_GRAYED, 0, L"No saved presets");
+
+  HMENU menu = CreatePopupMenu();
+  AppendMenuW(menu, MF_STRING, kTrayOpen, L"Open ApoGUI");
+  SetMenuDefaultItem(menu, kTrayOpen, FALSE);
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu,
+              MF_STRING | (g_view->GetProfile().enabled ? MF_CHECKED : 0),
+              kTrayPower, L"Equalizer on");
+  AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(presets), L"Presets");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kTrayExit, L"Exit");
+
+  POINT p;
+  GetCursorPos(&p);
+  SetForegroundWindow(hwnd);
+  UINT id = static_cast<UINT>(TrackPopupMenuEx(
+      menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, p.x, p.y, hwnd,
+      nullptr));
+  DestroyMenu(menu);
+
+  if (id == kTrayOpen) {
+    ShowWindowFromTray(hwnd);
+  } else if (id == kTrayPower) {
+    g_view->SetEnabled(!g_view->GetProfile().enabled);
+  } else if (id == kTrayExit) {
+    g_quitting = true;
+    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+  } else if (id >= kTrayFirstPreset && id - kTrayFirstPreset < names.size()) {
+    ApplyPreset(hwnd, names[id - kTrayFirstPreset]);
+  }
+  AfterInput(hwnd, true);
+}
+
 void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   bool storage = !g_profilePath.empty();
   std::vector<std::wstring> names =
@@ -356,11 +445,7 @@ void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
 
   UINT id = ShowMenu(hwnd, menu, anchor);
   if (id >= kFirstPreset && id - kFirstPreset < names.size()) {
-    const std::wstring &name = names[id - kFirstPreset];
-    if (auto preset = apo::LoadPreset(PresetFolder(), name))
-      g_view->LoadPreset(*preset, name);
-    else
-      ShowError(hwnd, L"Couldn't read the preset " + name + L".");
+    ApplyPreset(hwnd, names[id - kFirstPreset]);
     return;
   }
   switch (id) {
@@ -506,6 +591,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     RefreshPresets();
     CheckConfig(hwnd);
     ApplyAppearance(hwnd);
+    g_taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+    AddTray(hwnd);
     SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                  SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
     return 0;
@@ -632,7 +719,28 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   case WM_CLOSE:
     if (KillTimer(hwnd, kSaveTimer))
       SaveNow();
+    if (!g_quitting) {
+      ShowWindow(hwnd, SW_HIDE);
+      return 0;
+    }
     DestroyWindow(hwnd);
+    return 0;
+  case WM_ENDSESSION:
+    if (wp && KillTimer(hwnd, kSaveTimer))
+      SaveNow();
+    return 0;
+  case apo::TrayIcon::kMessage:
+    switch (LOWORD(lp)) {
+    case WM_LBUTTONUP:
+      if (IsWindowVisible(hwnd) && !IsIconic(hwnd))
+        ShowWindow(hwnd, SW_HIDE);
+      else
+        ShowWindowFromTray(hwnd);
+      break;
+    case WM_CONTEXTMENU:
+      ShowTrayMenu(hwnd);
+      break;
+    }
     return 0;
   case WM_DPICHANGED: {
     g_renderer.SetDpi(static_cast<float>(LOWORD(wp)));
@@ -646,7 +754,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     Draw(hwnd);
     return 0;
   case WM_DESTROY:
+    g_tray.Remove();
     PostQuitMessage(0);
+    return 0;
+  }
+  if (msg == g_taskbarCreated && g_taskbarCreated != 0) {
+    AddTray(hwnd);
     return 0;
   }
   return DefWindowProc(hwnd, msg, wp, lp);
@@ -665,6 +778,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     if (argc > 1)
       g_profileArg = argv[1];
     LocalFree(argv);
+  }
+
+  if (g_profileArg.empty()) {
+    CreateMutexW(nullptr, TRUE, L"ApoGUI.SingleInstance");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+      if (HWND existing = FindWindowW(L"ApoGUI", nullptr)) {
+        ShowWindow(existing, IsIconic(existing) ? SW_RESTORE : SW_SHOW);
+        SetForegroundWindow(existing);
+      }
+      return 0;
+    }
   }
 
   WNDCLASSW wc = {};

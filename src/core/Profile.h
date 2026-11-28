@@ -17,6 +17,7 @@ struct Profile {
   std::string preset;
   double preampDb = 0.0;
   bool preventClipping = false;
+  bool enabled = true;
   std::vector<Band> bands;
 
   bool operator==(const Profile &) const = default;

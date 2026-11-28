@@ -119,12 +119,16 @@ std::optional<Profile> ParseProfile(std::string_view yaml) {
       *target = std::string(View(node.val()));
     }
 
-    ryml::ConstNodeRef clipping = root.find_child("prevent_clipping");
-    if (clipping.readable()) {
-      auto value = ReadBool(clipping);
+    for (auto [key, target] :
+         {std::pair{"prevent_clipping", &profile.preventClipping},
+          std::pair{"enabled", &profile.enabled}}) {
+      ryml::ConstNodeRef node = root.find_child(ryml::to_csubstr(key));
+      if (!node.readable())
+        continue;
+      auto value = ReadBool(node);
       if (!value)
         return std::nullopt;
-      profile.preventClipping = *value;
+      *target = *value;
     }
 
     ryml::ConstNodeRef preamp = root.find_child("preamp");
@@ -164,6 +168,8 @@ std::string SerializeProfile(const Profile &profile) {
     root["preset"].set_val(Arena(tree, profile.preset));
   if (profile.preventClipping)
     root["prevent_clipping"].set_val("true");
+  if (!profile.enabled)
+    root["enabled"].set_val("false");
   root["preamp"].set_val(Arena(tree, std::format("{}", profile.preampDb)));
 
   ryml::NodeRef bands = root["bands"];
@@ -184,6 +190,10 @@ std::string SerializeProfile(const Profile &profile) {
 
 ApoConfig ToApoConfig(const Profile &profile) {
   ApoConfig config;
+  if (!profile.enabled) {
+    config.entries.emplace_back(std::string("# Equalizer off"));
+    return config;
+  }
   if (!profile.device.empty())
     config.entries.emplace_back("Device: " + profile.device);
   if (!profile.channel.empty())
@@ -210,6 +220,7 @@ Profile EqualizerOnly(Profile profile) {
   profile.device.clear();
   profile.channel.clear();
   profile.preset.clear();
+  profile.enabled = true;
   return profile;
 }
 

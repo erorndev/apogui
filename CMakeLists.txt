@@ -71,6 +71,8 @@ add_executable(ApoGUI WIN32
   src/ui/ResponseCurve.h
   src/ui/TitleBar.cpp
   src/ui/TitleBar.h
+  src/ui/TrayIcon.cpp
+  src/ui/TrayIcon.h
   src/ui/Text.cpp
   src/ui/Text.h
   src/ui/Theme.h

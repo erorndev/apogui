@@ -39,6 +39,8 @@ constexpr float kButtonPadding = 8.0f;
 constexpr float kChevronWidth = 16.0f;
 constexpr float kToolbarHeight = 32.0f;
 constexpr float kCheckboxSize = 14.0f;
+constexpr float kSwitchWidth = 32.0f;
+constexpr float kSwitchHeight = 16.0f;
 constexpr float kNameFieldWidth = 220.0f;
 constexpr size_t kMaxNameLength = 64;
 constexpr double kMinPreampDb = -30.0;
@@ -307,8 +309,17 @@ void MainView::Refresh() {
     hovered_.reset();
   if (profile_.preventClipping)
     profile_.preampDb = ClipSafePreampDb(profile_);
-  config_ = ToApoConfig(profile_);
+  Profile shown = profile_;
+  shown.enabled = true;
+  config_ = ToApoConfig(shown);
   edited_ = true;
+}
+
+void MainView::SetEnabled(bool enabled) {
+  if (profile_.enabled == enabled)
+    return;
+  profile_.enabled = enabled;
+  Refresh();
 }
 
 void MainView::ReplaceEqualizer(Profile next) {
@@ -510,6 +521,9 @@ bool MainView::PressButton(Button button) {
   case Button::Preamp:
     BeginEdit(0, Field::Preamp);
     break;
+  case Button::Power:
+    SetEnabled(!profile_.enabled);
+    break;
   case Button::FixConfig:
     action_ = ViewAction{ViewAction::Kind::FixConfig, anchor};
     break;
@@ -563,10 +577,52 @@ void MainView::DrawToolbar(ID2D1DeviceContext *ctx, Text &text) {
   float centerY = (bar.top + bar.bottom) * 0.5f;
   std::wstring preset = PresetName();
   bool editingName = editor_ && editor_->field == Field::Name;
-  if (!editingName)
+  float after = 0.0f;
+  if (editingName) {
+    after = EditorRect().right;
+  } else {
     DrawMenuButton(ctx, text, Button::Preset, bar.left - kButtonPadding, 0.0f,
                    centerY, preset.empty() ? L"No preset" : preset,
                    preset.empty() ? palette_.secondaryLabel : palette_.label);
+    after = ButtonRect(Button::Preset)->right;
+  }
+
+  std::wstring_view state = profile_.enabled ? L"On" : L"Off";
+  float powerWidth = kSwitchWidth + theme::kSpaceSm +
+                     text.Measure(L"Off", theme::kCaption) +
+                     kButtonPadding * 2.0f;
+  D2D1_RECT_F power = D2D1::RectF(after + theme::kSpaceSm,
+                                  centerY - kButtonHeight * 0.5f,
+                                  after + theme::kSpaceSm + powerWidth,
+                                  centerY + kButtonHeight * 0.5f);
+  buttons_.emplace_back(Button::Power, power);
+  if (hoveredButton_ == Button::Power)
+    ctx->FillRoundedRectangle(D2D1::RoundedRect(power, 4.0f, 4.0f),
+                              brushes_.Get(ctx, {palette_.label.rgb, 0.08f}));
+  D2D1_RECT_F track = D2D1::RectF(
+      power.left + kButtonPadding, centerY - kSwitchHeight * 0.5f,
+      power.left + kButtonPadding + kSwitchWidth, centerY + kSwitchHeight * 0.5f);
+  float radius = kSwitchHeight * 0.5f;
+  float knob = radius - 3.0f;
+  if (profile_.enabled) {
+    ctx->FillRoundedRectangle(D2D1::RoundedRect(track, radius, radius),
+                              brushes_.Get(ctx, palette_.accent));
+    ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(track.right - radius, centerY),
+                                   knob, knob),
+                     brushes_.Get(ctx, palette_.onAccent));
+  } else {
+    D2D1_RECT_F outline = D2D1::RectF(track.left + 0.5f, track.top + 0.5f,
+                                      track.right - 0.5f, track.bottom - 0.5f);
+    ctx->DrawRoundedRectangle(D2D1::RoundedRect(outline, radius, radius),
+                              brushes_.Get(ctx, palette_.secondaryLabel), 1.0f);
+    ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(track.left + radius, centerY),
+                                   knob, knob),
+                     brushes_.Get(ctx, palette_.secondaryLabel));
+  }
+  text.Draw(ctx, state,
+            D2D1::RectF(track.right + theme::kSpaceSm, power.top, power.right,
+                        power.bottom),
+            brushes_.Get(ctx, palette_.label), theme::kCaption);
 
   float right = bar.right + kButtonPadding;
   right = DrawMenuButton(ctx, text, Button::Channel, 0.0f, right, centerY,
@@ -766,7 +822,10 @@ void MainView::Draw(ID2D1DeviceContext *ctx, Text &text) {
   buttons_.clear();
   DrawToolbar(ctx, text);
   DrawChartHeader(ctx, text);
-  DrawResponseCurve(ctx, text, brushes_, palette_, config_,
+  Palette curvePalette = palette_;
+  if (!profile_.enabled)
+    curvePalette.accent = palette_.secondaryLabel;
+  DrawResponseCurve(ctx, text, brushes_, curvePalette, config_,
                     AbsoluteRect(curve_), CurveState{selected_, hovered_});
   DrawSeparator(ctx);
   DrawBandList(ctx, text);
@@ -874,7 +933,10 @@ void MainView::DrawBandList(ID2D1DeviceContext *ctx, Text &text) {
     D2D1_ELLIPSE circle = D2D1::Ellipse(center, kBadgeRadius, kBadgeRadius);
     std::wstring number = std::to_wstring(i + 1);
     if (band.enabled) {
-      ctx->FillEllipse(circle, brushes_.Get(ctx, palette_.accent));
+      ctx->FillEllipse(circle,
+                       brushes_.Get(ctx, profile_.enabled
+                                             ? palette_.accent
+                                             : palette_.secondaryLabel));
       text.Draw(ctx, number, badge, brushes_.Get(ctx, palette_.onAccent),
                 theme::kBadge);
     } else {

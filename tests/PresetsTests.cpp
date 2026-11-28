@@ -76,3 +76,14 @@ TEST_CASE("Profile keeps channel, preset and clipping flag") {
   apo::ApoConfig config = apo::ToApoConfig(profile);
   REQUIRE(std::get<std::string>(config.entries[1]) == "Channel: L");
 }
+
+TEST_CASE("A switched-off profile writes no filters") {
+  apo::Profile profile = Sample();
+  profile.enabled = false;
+  auto parsed = apo::ParseProfile(apo::SerializeProfile(profile));
+  REQUIRE(parsed);
+  REQUIRE_FALSE(parsed->enabled);
+  apo::ApoConfig config = apo::ToApoConfig(profile);
+  REQUIRE(config.entries.size() == 1);
+  REQUIRE(std::holds_alternative<std::string>(config.entries[0]));
+}
