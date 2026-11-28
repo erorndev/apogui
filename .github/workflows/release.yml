@@ -28,14 +28,25 @@ jobs:
       - name: test
         run: ctest --preset release
 
+      - name: installer
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.Util.wixext/5.0.2
+          $version = (Select-String -Path CMakeLists.txt -Pattern 'project\(ApoGUI VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          wix build installer/ApoGUI.wxs -ext WixToolset.Util.wixext -arch x64 -d Version=$version -d ExePath=build/release/ApoGUI.exe -d IconPath=assets/ApoGUI.ico -o build/release/ApoGUI-Setup.msi
+
       - uses: actions/upload-artifact@v4
         with:
           name: ApoGUI
-          path: build/release/ApoGUI.exe
+          path: |
+            build/release/ApoGUI.exe
+            build/release/ApoGUI-Setup.msi
 
       - name: release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: build/release/ApoGUI.exe
+          files: |
+            build/release/ApoGUI.exe
+            build/release/ApoGUI-Setup.msi
           generate_release_notes: true
