@@ -1,5 +1,5 @@
-﻿cmake_minimum_required(VERSION 3.24)
-project(ApoGUI VERSION 0.5.2 LANGUAGES CXX)
+cmake_minimum_required(VERSION 3.24)
+project(ApoGUI VERSION 0.6.0 LANGUAGES CXX)
 
 if(NOT WIN32)
   message(FATAL_ERROR "ApoGUI targets Windows only (Direct2D, DirectWrite, D3D11).")
@@ -58,6 +58,8 @@ add_library(apo_core
   src/core/TextFile.h
   src/core/Update.cpp
   src/core/Update.h
+  src/core/VstPlugin.cpp
+  src/core/VstPlugin.h
   src/core/ValueParse.cpp
   src/core/ValueParse.h
   src/dsp/Biquad.cpp
@@ -97,11 +99,13 @@ add_executable(ApoGUI WIN32
   src/ui/Text.cpp
   src/ui/Text.h
   src/ui/Theme.h
+  src/ui/VstHost.cpp
+  src/ui/VstHost.h
 )
 target_link_libraries(ApoGUI PRIVATE
   apo_core
   yogacore
-  d3d11 dxgi d2d1 dwrite dwmapi uxtheme comctl32
+  d3d11 dxgi d2d1 dwrite dwmapi uxtheme comctl32 crypt32
 )
 target_compile_definitions(ApoGUI PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
   APOGUI_VERSION_W=L"${PROJECT_VERSION}")

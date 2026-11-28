@@ -242,6 +242,45 @@ std::optional<Profile> ParseProfile(std::string_view yaml) {
       }
     }
 
+    ryml::ConstNodeRef plugins = root.find_child("plugins");
+    if (plugins.readable()) {
+      if (!plugins.is_seq())
+        return std::nullopt;
+      for (ryml::ConstNodeRef child : plugins.children()) {
+        if (!child.is_map())
+          return std::nullopt;
+        VstPlugin plugin;
+        auto library = ReadString(child.find_child("library"));
+        if (!library || library->empty())
+          return std::nullopt;
+        plugin.library = *library;
+        if (auto name = ReadString(child.find_child("name")))
+          plugin.name = *name;
+        if (auto chunk = ReadString(child.find_child("chunk")))
+          plugin.chunk = *chunk;
+        ryml::ConstNodeRef enabled = child.find_child("enabled");
+        if (enabled.readable()) {
+          auto value = ReadBool(enabled);
+          if (!value)
+            return std::nullopt;
+          plugin.enabled = *value;
+        }
+        ryml::ConstNodeRef params = child.find_child("params");
+        if (params.readable()) {
+          if (!params.is_seq())
+            return std::nullopt;
+          for (ryml::ConstNodeRef param : params.children()) {
+            auto name = ReadString(param.find_child("name"));
+            auto value = ReadDouble(param.find_child("value"));
+            if (!name || !value)
+              return std::nullopt;
+            plugin.params.emplace_back(*name, *value);
+          }
+        }
+        profile.plugins.push_back(std::move(plugin));
+      }
+    }
+
     if (!legacyChannel.empty() && !profile.bands.empty()) {
       profile.channels.insert(profile.channels.begin(),
                               ChannelEq{legacyChannel, profile.bands});
@@ -291,6 +330,31 @@ std::string SerializeProfile(const Profile &profile) {
       WriteBands(tree, node["bands"], eq.bands);
     }
   }
+  if (!profile.plugins.empty()) {
+    ryml::NodeRef plugins = root["plugins"];
+    plugins.set_seq();
+    for (const VstPlugin &plugin : profile.plugins) {
+      ryml::NodeRef node = plugins.append_child();
+      node.set_map();
+      node["library"].set_val(Arena(tree, plugin.library));
+      if (!plugin.name.empty())
+        node["name"].set_val(Arena(tree, plugin.name));
+      if (!plugin.enabled)
+        node["enabled"].set_val("false");
+      if (!plugin.chunk.empty())
+        node["chunk"].set_val(Arena(tree, plugin.chunk));
+      if (!plugin.params.empty()) {
+        ryml::NodeRef params = node["params"];
+        params.set_seq();
+        for (const auto &[name, value] : plugin.params) {
+          ryml::NodeRef param = params.append_child();
+          param.set_map();
+          param["name"].set_val(Arena(tree, name));
+          param["value"].set_val(Arena(tree, std::format("{}", value)));
+        }
+      }
+    }
+  }
   return ryml::emitrs_yaml<std::string>(tree);
 }
 
@@ -332,6 +396,10 @@ ApoConfig ToApoConfig(const Profile &profile) {
       config.entries.emplace_back(
           "Copy: " + code + "=" + (eq.mute ? std::string("0") : "-1*" + code));
     }
+  }
+  for (const VstPlugin &plugin : profile.plugins) {
+    if (plugin.enabled)
+      config.entries.emplace_back(VstPluginLine(plugin));
   }
   if (const CrossfeedLevel *level = FindCrossfeed(profile.crossfeed)) {
     double cross = std::pow(10.0, -level->feedDb / 20.0);
@@ -382,6 +450,7 @@ Profile EqualizerOnly(Profile profile) {
   profile.preset.clear();
   profile.enabled = true;
   profile.crossfeed = 0;
+  profile.plugins.clear();
   std::erase_if(profile.channels,
                 [](const ChannelEq &eq) { return eq.Empty(); });
   return profile;

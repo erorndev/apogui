@@ -56,6 +56,30 @@ Biquad MakeBiquad(const Band &band, double sampleRate) {
     a1 = -2.0 * cosW;
     a2 = 1.0 - alpha;
     break;
+  case Band::Type::Notch:
+    b0 = 1.0;
+    b1 = -2.0 * cosW;
+    b2 = 1.0;
+    a0 = 1.0 + alpha;
+    a1 = -2.0 * cosW;
+    a2 = 1.0 - alpha;
+    break;
+  case Band::Type::BandPass:
+    b0 = alpha;
+    b1 = 0.0;
+    b2 = -alpha;
+    a0 = 1.0 + alpha;
+    a1 = -2.0 * cosW;
+    a2 = 1.0 - alpha;
+    break;
+  case Band::Type::AllPass:
+    b0 = 1.0 - alpha;
+    b1 = -2.0 * cosW;
+    b2 = 1.0 + alpha;
+    a0 = 1.0 + alpha;
+    a1 = -2.0 * cosW;
+    a2 = 1.0 - alpha;
+    break;
   }
 
   return Biquad{b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0};

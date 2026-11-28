@@ -1,4 +1,4 @@
-#include <catch2/catch_test_macros.hpp>
+﻿#include <catch2/catch_test_macros.hpp>
 
 #include "core/ApoConfig.h"
 
@@ -43,14 +43,14 @@ TEST_CASE("Unmodeled lines are kept verbatim and in order") {
   ApoConfig config = apo::ParseConfig("# my headphones\r\n"
                                       "Device: Speakers\r\n"
                                       "Channel: L\r\n"
-                                      "Filter: ON BP Fc 1000 Hz Q 2\r\n"
+                                      "Filter: ON LS 6dB Fc 1000 Hz Gain 3 dB\r\n"
                                       "Filter: ON PK Fc 1000 Hz Q 2\r\n");
 
   REQUIRE(config.entries.size() == 5);
   REQUIRE(std::get<std::string>(config.entries[0]) == "# my headphones");
   REQUIRE(std::get<std::string>(config.entries[1]) == "Device: Speakers");
   REQUIRE(std::get<std::string>(config.entries[2]) == "Channel: L");
-  REQUIRE(std::get<std::string>(config.entries[3]) == "Filter: ON BP Fc 1000 Hz Q 2");
+  REQUIRE(std::get<std::string>(config.entries[3]) == "Filter: ON LS 6dB Fc 1000 Hz Gain 3 dB");
   REQUIRE(std::get<std::string>(config.entries[4]) == "Filter: ON PK Fc 1000 Hz Q 2");
 }
 
@@ -76,4 +76,13 @@ TEST_CASE("Parse and serialize round-trip") {
   ApoConfig config = apo::ParseConfig(text);
   REQUIRE(apo::SerializeConfig(config) == text);
   REQUIRE(apo::ParseConfig(apo::SerializeConfig(config)) == config);
+}
+
+TEST_CASE("Notch, band pass and all pass filters round-trip") {
+  std::string text = "Filter 1: ON NO Fc 50 Hz Q 30\r\nFilter 2: OFF BP Fc 1000 Hz Q 2\r\nFilter 3: ON AP Fc 200 Hz Q 0.7\r\n";
+  auto config = apo::ParseConfig(text);
+  REQUIRE(std::get<apo::Band>(config.entries[0]).type == apo::Band::Type::Notch);
+  REQUIRE(std::get<apo::Band>(config.entries[1]).type == apo::Band::Type::BandPass);
+  REQUIRE(std::get<apo::Band>(config.entries[2]).type == apo::Band::Type::AllPass);
+  REQUIRE(apo::SerializeConfig(config).starts_with(text));
 }

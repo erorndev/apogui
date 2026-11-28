@@ -14,6 +14,7 @@ add_executable(apo_core_tests
   ToneTests.cpp
   UpdateTests.cpp
   ValueParseTests.cpp
+  VstPluginTests.cpp
 )
 target_link_libraries(apo_core_tests PRIVATE apo_core Catch2::Catch2WithMain)
 

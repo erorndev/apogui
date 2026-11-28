@@ -4,6 +4,8 @@
 #include "core/Http.h"
 #include "core/TextFile.h"
 #include "core/Update.h"
+#include "core/VstPlugin.h"
+#include "ui/VstHost.h"
 #include "core/ConfigFile.h"
 #include "core/DeviceProfiles.h"
 #include "core/PeaceImport.h"
@@ -1372,38 +1374,349 @@ enum MoreCommand : UINT {
   kMoreAbout,
   kMoreUpdate,
   kMorePeace,
+  kMoreAddPlugin,
   kMoreCrossfeedFirst = 50,
+  kMorePluginFirst = 100,
 };
 
-HRESULT CALLBACK AboutCallback(HWND, UINT msg, WPARAM, LPARAM lp, LONG_PTR) {
-  if (msg == TDN_HYPERLINK_CLICKED)
-    ShellExecuteW(nullptr, L"open", reinterpret_cast<LPCWSTR>(lp), nullptr,
-                  nullptr, SW_SHOWNORMAL);
-  return S_OK;
+enum PluginAction : UINT {
+  kPluginSettings,
+  kPluginToggle,
+  kPluginUp,
+  kPluginDown,
+  kPluginRemove,
+  kPluginActionCount,
+};
+
+struct PluginEdit {
+  int index;
+  int exitCode;
+  std::filesystem::path state;
+};
+
+constexpr UINT kPluginEdited = WM_APP + 6;
+bool g_editingPlugin = false;
+
+void EditPlugin(HWND hwnd, int index, const apo::VstPlugin &plugin) {
+  if (g_editingPlugin)
+    return;
+  wchar_t temp[MAX_PATH]{};
+  GetTempPathW(MAX_PATH, temp);
+  std::filesystem::path state =
+      std::filesystem::path(temp) /
+      std::format(L"apogui-plugin-{}.txt", GetCurrentProcessId());
+  if (!apo::WriteTextFileAtomic(state, apo::SerializeEditorState(plugin))) {
+    ShowError(hwnd, L"Couldn't prepare the plugin window.");
+    return;
+  }
+  std::wstring command = L"\"" + ExePath().wstring() + L"\" --vst-editor \"" +
+                         state.wstring() + L"\"";
+  STARTUPINFOW startup{sizeof(startup)};
+  PROCESS_INFORMATION process{};
+  if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0,
+                      nullptr, nullptr, &startup, &process)) {
+    ShowError(hwnd, L"Couldn't open the plugin window.");
+    return;
+  }
+  CloseHandle(process.hThread);
+  g_editingPlugin = true;
+  std::thread([hwnd, index, state, handle = process.hProcess] {
+    WaitForSingleObject(handle, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(handle, &code);
+    CloseHandle(handle);
+    auto *edit = new PluginEdit{index, static_cast<int>(code), state};
+    if (!PostMessageW(hwnd, kPluginEdited, 0, reinterpret_cast<LPARAM>(edit)))
+      delete edit;
+  }).detach();
 }
 
-void ShowAbout(HWND hwnd) {
-  std::wstring title = L"ApoGUI " APOGUI_VERSION_W;
-  TASKDIALOGCONFIG config{sizeof(config)};
-  config.hwndParent = hwnd;
-  config.hInstance = GetModuleHandleW(nullptr);
-  config.dwFlags = TDF_ENABLE_HYPERLINKS | TDF_ALLOW_DIALOG_CANCELLATION |
-                   TDF_POSITION_RELATIVE_TO_WINDOW;
-  config.pszWindowTitle = L"About ApoGUI";
-  config.pszMainIcon = MAKEINTRESOURCEW(1);
-  config.pszMainInstruction = title.c_str();
-  config.pszContent =
-      L"A modern interface for Equalizer APO.\n\n"
-      L"<a href=\"https://github.com/erorndev/apogui\">github.com/erorndev/"
-      L"apogui</a>\n\n"
-      L"Audio processing by <a href=\"https://sourceforge.net/projects/"
-      L"equalizerapo/\">Equalizer APO</a>. Headphone data from <a "
-      L"href=\"https://github.com/jaakkopasanen/AutoEq\">AutoEQ</a>.";
-  config.dwCommonButtons = TDCBF_OK_BUTTON;
-  config.pfCallback = AboutCallback;
-  TaskDialogIndirect(&config, nullptr, nullptr, nullptr);
+void FinishPluginEdit(HWND hwnd, const PluginEdit &edit) {
+  g_editingPlugin = false;
+  auto text = apo::ReadTextFile(edit.state);
+  std::error_code ec;
+  std::filesystem::remove(edit.state, ec);
+  switch (edit.exitCode) {
+  case apo::kVstEditorOk:
+  case apo::kVstEditorNoWindow:
+    break;
+  case apo::kVstEditorWrongArchitecture:
+    ShowError(hwnd, L"This plugin is 32-bit. Equalizer APO needs the 64-bit "
+                    L"version of the plugin.");
+    return;
+  case apo::kVstEditorNotVst:
+    ShowError(hwnd, L"This file isn't a VST2 plugin.");
+    return;
+  case apo::kVstEditorLoadFailed:
+    ShowError(hwnd, L"Couldn't load this plugin.");
+    return;
+  default:
+    ShowError(hwnd, L"The plugin closed unexpectedly. Your settings for it "
+                    L"weren't changed.");
+    return;
+  }
+  auto plugin = text ? apo::ParseEditorState(*text) : std::nullopt;
+  if (!plugin) {
+    ShowError(hwnd, L"Couldn't read the plugin settings.");
+    return;
+  }
+  std::vector<apo::VstPlugin> plugins = g_view->GetProfile().plugins;
+  if (edit.index < 0) {
+    plugins.push_back(*plugin);
+  } else if (edit.index < static_cast<int>(plugins.size())) {
+    plugin->enabled = plugins[edit.index].enabled;
+    plugins[edit.index] = *plugin;
+  }
+  g_view->SetPlugins(std::move(plugins));
+  if (edit.exitCode == apo::kVstEditorNoWindow)
+    MessageBoxW(hwnd,
+                L"This plugin has no settings window, so it runs with its "
+                L"default settings.",
+                L"ApoGUI", MB_OK | MB_ICONINFORMATION);
 }
 
+void AddPlugin(HWND hwnd) {
+  using Microsoft::WRL::ComPtr;
+  ComPtr<IFileDialog> dialog;
+  if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr,
+                              CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
+    return;
+  COMDLG_FILTERSPEC filters[] = {{L"VST2 plugins", L"*.dll"}};
+  dialog->SetFileTypes(1, filters);
+  dialog->SetTitle(L"Add a VST plugin");
+  ComPtr<IShellItem> item;
+  PWSTR path = nullptr;
+  if (FAILED(dialog->Show(hwnd)) || FAILED(dialog->GetResult(&item)) ||
+      FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
+    return;
+  apo::VstPlugin plugin;
+  plugin.library = ToUtf8(path);
+  CoTaskMemFree(path);
+  EditPlugin(hwnd, -1, plugin);
+}
+
+void ApplyPluginAction(HWND hwnd, size_t index, UINT action) {
+  std::vector<apo::VstPlugin> plugins = g_view->GetProfile().plugins;
+  if (index >= plugins.size())
+    return;
+  switch (action) {
+  case kPluginSettings:
+    EditPlugin(hwnd, static_cast<int>(index), plugins[index]);
+    return;
+  case kPluginToggle:
+    plugins[index].enabled = !plugins[index].enabled;
+    break;
+  case kPluginUp:
+    if (index > 0)
+      std::swap(plugins[index], plugins[index - 1]);
+    break;
+  case kPluginDown:
+    if (index + 1 < plugins.size())
+      std::swap(plugins[index], plugins[index + 1]);
+    break;
+  case kPluginRemove:
+    plugins.erase(plugins.begin() + static_cast<std::ptrdiff_t>(index));
+    break;
+  }
+  g_view->SetPlugins(std::move(plugins));
+}
+
+struct AboutLink {
+  const wchar_t *prefix;
+  const wchar_t *text;
+  const wchar_t *url;
+  RECT hit;
+};
+
+struct AboutWindow {
+  HWND window = nullptr;
+  float scale = 1.0f;
+  HFONT title = nullptr;
+  HFONT body = nullptr;
+  HICON icon = nullptr;
+  bool done = false;
+  int hovered = -1;
+  AboutLink links[3] = {
+      {L"", L"github.com/erorndev/apogui", L"https://github.com/erorndev/apogui",
+       {}},
+      {L"Audio processing by ", L"Equalizer APO",
+       L"https://sourceforge.net/projects/equalizerapo/", {}},
+      {L"Headphone data from ", L"AutoEQ",
+       L"https://github.com/jaakkopasanen/AutoEq", {}},
+  };
+};
+
+AboutWindow *g_about = nullptr;
+
+void PaintAbout(AboutWindow &a, HDC target) {
+  RECT client;
+  GetClientRect(a.window, &client);
+  HDC dc = CreateCompatibleDC(target);
+  HBITMAP bitmap = CreateCompatibleBitmap(target, client.right, client.bottom);
+  HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
+  HBRUSH background = CreateSolidBrush(ToColorRef(g_palette.background.rgb));
+  FillRect(dc, &client, background);
+  DeleteObject(background);
+  auto px = [&](int dips) { return static_cast<int>(dips * a.scale); };
+  SetBkMode(dc, TRANSPARENT);
+
+  int x = px(24), y = px(24);
+  DrawIconEx(dc, x, y, a.icon, px(48), px(48), 0, nullptr, DI_NORMAL);
+  int textX = x + px(64);
+  SelectObject(dc, a.title);
+  SetTextColor(dc, ToColorRef(g_palette.label.rgb));
+  RECT line{textX, y + px(2), client.right - px(24), y + px(28)};
+  DrawTextW(dc, L"ApoGUI", -1, &line, DT_LEFT | DT_SINGLELINE);
+  SelectObject(dc, a.body);
+  SetTextColor(dc, ToColorRef(g_palette.secondaryLabel.rgb));
+  line = {textX, y + px(30), client.right - px(24), y + px(50)};
+  DrawTextW(dc, L"Version " APOGUI_VERSION_W, -1, &line,
+            DT_LEFT | DT_SINGLELINE);
+
+  y += px(76);
+  SetTextColor(dc, ToColorRef(g_palette.label.rgb));
+  line = {x, y, client.right - px(24), y + px(20)};
+  DrawTextW(dc, L"A modern interface for Equalizer APO.", -1, &line,
+            DT_LEFT | DT_SINGLELINE);
+  y += px(32);
+  for (int i = 0; i < 3; ++i) {
+    AboutLink &link = a.links[i];
+    SIZE prefix{}, text{};
+    GetTextExtentPoint32W(dc, link.prefix, static_cast<int>(wcslen(link.prefix)),
+                          &prefix);
+    GetTextExtentPoint32W(dc, link.text, static_cast<int>(wcslen(link.text)),
+                          &text);
+    SetTextColor(dc, ToColorRef(g_palette.secondaryLabel.rgb));
+    TextOutW(dc, x, y, link.prefix, static_cast<int>(wcslen(link.prefix)));
+    link.hit = {x + prefix.cx, y, x + prefix.cx + text.cx, y + text.cy};
+    SetTextColor(dc, ToColorRef(g_palette.accent.rgb));
+    TextOutW(dc, link.hit.left, y, link.text,
+             static_cast<int>(wcslen(link.text)));
+    if (a.hovered == i) {
+      RECT underline{link.hit.left, link.hit.bottom - px(1), link.hit.right,
+                     link.hit.bottom};
+      HBRUSH brush = CreateSolidBrush(ToColorRef(g_palette.accent.rgb));
+      FillRect(dc, &underline, brush);
+      DeleteObject(brush);
+    }
+    y += px(26);
+  }
+
+  BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
+  SelectObject(dc, oldBitmap);
+  DeleteObject(bitmap);
+  DeleteDC(dc);
+}
+
+LRESULT CALLBACK AboutProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  AboutWindow *a = g_about;
+  switch (msg) {
+  case WM_ERASEBKGND:
+    return 1;
+  case WM_PAINT: {
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(hwnd, &ps);
+    if (a)
+      PaintAbout(*a, dc);
+    EndPaint(hwnd, &ps);
+    return 0;
+  }
+  case WM_MOUSEMOVE:
+    if (a) {
+      POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+      int hovered = -1;
+      for (int i = 0; i < 3; ++i) {
+        if (PtInRect(&a->links[i].hit, p))
+          hovered = i;
+      }
+      if (hovered != a->hovered) {
+        a->hovered = hovered;
+        InvalidateRect(hwnd, nullptr, FALSE);
+      }
+      TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, 0};
+      TrackMouseEvent(&track);
+    }
+    return 0;
+  case WM_MOUSELEAVE:
+    if (a && a->hovered != -1) {
+      a->hovered = -1;
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
+  case WM_SETCURSOR:
+    if (a && a->hovered != -1 && LOWORD(lp) == HTCLIENT) {
+      SetCursor(LoadCursorW(nullptr, IDC_HAND));
+      return TRUE;
+    }
+    break;
+  case WM_LBUTTONUP:
+    if (a && a->hovered != -1)
+      ShellExecuteW(nullptr, L"open", a->links[a->hovered].url, nullptr,
+                    nullptr, SW_SHOWNORMAL);
+    return 0;
+  case WM_KEYDOWN:
+    if (a && (wp == VK_ESCAPE || wp == VK_RETURN))
+      a->done = true;
+    return 0;
+  case WM_CLOSE:
+    if (a)
+      a->done = true;
+    return 0;
+  }
+  return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void ShowAbout(HWND owner) {
+  HINSTANCE instance = GetModuleHandleW(nullptr);
+  WNDCLASSW wc{};
+  wc.lpfnWndProc = AboutProc;
+  wc.hInstance = instance;
+  wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  wc.lpszClassName = L"ApoGUI.About";
+  RegisterClassW(&wc);
+
+  AboutWindow a;
+  UINT dpi = GetDpiForWindow(owner);
+  a.scale = dpi / 96.0f;
+  auto px = [&](int dips) { return static_cast<int>(dips * a.scale); };
+  RECT ownerRect{};
+  GetWindowRect(owner, &ownerRect);
+  RECT frame{0, 0, px(380), px(232)};
+  AdjustWindowRectExForDpi(&frame, WS_CAPTION | WS_SYSMENU, FALSE,
+                           WS_EX_DLGMODALFRAME, dpi);
+  int width = frame.right - frame.left, height = frame.bottom - frame.top;
+  a.window = CreateWindowExW(
+      WS_EX_DLGMODALFRAME, wc.lpszClassName, L"About ApoGUI",
+      WS_CAPTION | WS_SYSMENU, (ownerRect.left + ownerRect.right - width) / 2,
+      (ownerRect.top + ownerRect.bottom - height) / 2, width, height, owner,
+      nullptr, instance, nullptr);
+  if (!a.window)
+    return;
+  apo::ApplyWindowAppearance(a.window, g_palette);
+  a.title = apo::CreateUiFont(px(20));
+  a.body = apo::CreateUiFont(px(14));
+  a.icon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1),
+                                         IMAGE_ICON, px(48), px(48), 0));
+  g_about = &a;
+  EnableWindow(owner, FALSE);
+  ShowWindow(a.window, SW_SHOW);
+
+  MSG msg;
+  while (!a.done && GetMessageW(&msg, nullptr, 0, 0)) {
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+  }
+  if (msg.message == WM_QUIT)
+    PostQuitMessage(static_cast<int>(msg.wParam));
+  g_about = nullptr;
+  EnableWindow(owner, TRUE);
+  DestroyWindow(a.window);
+  SetForegroundWindow(owner);
+  DeleteObject(a.title);
+  DeleteObject(a.body);
+  if (a.icon)
+    DestroyIcon(a.icon);
+}
 void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   HMENU menu = CreatePopupMenu();
   HMENU crossfeed = CreatePopupMenu();
@@ -1417,6 +1730,36 @@ void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   crossfeedLabel += level == 0 ? L"Off" : apo::kCrossfeedLevels[level - 1].name;
   AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(crossfeed),
               crossfeedLabel.c_str());
+  const auto &plugins = g_view->GetProfile().plugins;
+  HMENU pluginMenu = CreatePopupMenu();
+  for (size_t i = 0; i < plugins.size(); ++i) {
+    HMENU item = CreatePopupMenu();
+    UINT base = kMorePluginFirst + static_cast<UINT>(i) * kPluginActionCount;
+    AppendMenuW(item, g_editingPlugin ? MF_STRING | MF_GRAYED : MF_STRING,
+                base + kPluginSettings, L"Settings...");
+    AppendMenuW(item, MF_STRING | (plugins[i].enabled ? MF_CHECKED : 0),
+                base + kPluginToggle, L"On");
+    if (i > 0)
+      AppendMenuW(item, MF_STRING, base + kPluginUp, L"Move up");
+    if (i + 1 < plugins.size())
+      AppendMenuW(item, MF_STRING, base + kPluginDown, L"Move down");
+    AppendMenuW(item, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(item, MF_STRING, base + kPluginRemove, L"Remove");
+    std::wstring label = FromUtf8(apo::DisplayName(plugins[i]));
+    if (!plugins[i].enabled)
+      label += L"\tOff";
+    AppendMenuW(pluginMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(item),
+                label.c_str());
+  }
+  if (!plugins.empty())
+    AppendMenuW(pluginMenu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(pluginMenu, g_editingPlugin ? MF_STRING | MF_GRAYED : MF_STRING,
+              kMoreAddPlugin, L"Add plugin...");
+  std::wstring pluginLabel = L"Plugins";
+  if (!plugins.empty())
+    pluginLabel += std::format(L"\t{}", plugins.size());
+  AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(pluginMenu),
+              pluginLabel.c_str());
   AppendMenuW(menu, MF_STRING | (g_settings.showSpectrum ? MF_CHECKED : 0),
               kMoreSpectrum, L"Live spectrum");
   AppendMenuW(menu, MF_STRING | (g_settings.showPhase ? MF_CHECKED : 0),
@@ -1479,8 +1822,14 @@ void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
     else
       CheckForUpdate(hwnd, true);
     break;
+  case kMoreAddPlugin:
+    AddPlugin(hwnd);
+    break;
   default:
-    if (id >= kMoreCrossfeedFirst &&
+    if (id >= kMorePluginFirst)
+      ApplyPluginAction(hwnd, (id - kMorePluginFirst) / kPluginActionCount,
+                        (id - kMorePluginFirst) % kPluginActionCount);
+    else if (id >= kMoreCrossfeedFirst &&
         id <= kMoreCrossfeedFirst + std::size(apo::kCrossfeedLevels))
       g_view->SetCrossfeed(static_cast<int>(id - kMoreCrossfeedFirst));
     break;
@@ -1712,6 +2061,9 @@ void HandleAction(HWND hwnd, const apo::ViewAction &action) {
                   (kTones[i].more + suffix).c_str());
       AppendMenuW(menu, MF_STRING, 201 + i * 2, kTones[i].less);
     }
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, 1 + static_cast<UINT>(Op::GraphicEq),
+                L"Start a 10-band graphic EQ");
     if (any) {
       AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
       AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::Expand),
@@ -1729,7 +2081,7 @@ void HandleAction(HWND hwnd, const apo::ViewAction &action) {
                   L"Remove all bands");
     }
     UINT id = ShowMenu(hwnd, menu, action.anchor);
-    if (id >= 1 && id <= 1 + static_cast<UINT>(Op::Clear))
+    if (id >= 1 && id <= 1 + static_cast<UINT>(Op::GraphicEq))
       g_view->ApplyBulk(static_cast<Op>(id - 1));
     else if (id >= 200 && id < 200 + std::size(kTones) * 2)
       g_view->AdjustTone(kTones[(id - 200) / 2].tone,
@@ -2012,6 +2364,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     FinishUpdate(hwnd, *body);
     return 0;
   }
+  case kPluginEdited: {
+    std::unique_ptr<PluginEdit> edit(reinterpret_cast<PluginEdit *>(lp));
+    FinishPluginEdit(hwnd, *edit);
+    AfterInput(hwnd, true);
+    return 0;
+  }
   case kDevicesChanged:
     if (KillTimer(hwnd, kSaveTimer))
       SaveNow();
@@ -2090,12 +2448,19 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
+  int argc = 0;
+  LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  if (argv && argc == 3 && wcscmp(argv[1], L"--vst-editor") == 0) {
+    std::filesystem::path state = argv[2];
+    LocalFree(argv);
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED);
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    return apo::RunVstEditor(state);
+  }
+
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   apo::AllowDarkMenus();
-
-  int argc = 0;
-  LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   if (argv) {
     for (int i = 1; i < argc; ++i) {
       if (wcscmp(argv[i], L"--tray") == 0) {

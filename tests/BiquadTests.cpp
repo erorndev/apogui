@@ -61,3 +61,15 @@ TEST_CASE("Response sums preamp and enabled bands only") {
   REQUIRE_THAT(apo::ResponseDb(config, 1000.0, kRate), WithinAbs(3.0, 1e-9));
   REQUIRE_THAT(apo::ResponseDb(config, 20.0, kRate), WithinAbs(-3.0, 0.01));
 }
+
+TEST_CASE("Notch, band pass and all pass have the expected shape") {
+  Band notch{Band::Type::Notch, 1000.0, 0.0, 5.0, true};
+  REQUIRE(Db(notch, 1000.0) < -40.0);
+  REQUIRE_THAT(Db(notch, 100.0), WithinAbs(0.0, 0.1));
+  Band pass{Band::Type::BandPass, 1000.0, 0.0, 1.0, true};
+  REQUIRE_THAT(Db(pass, 1000.0), WithinAbs(0.0, 0.1));
+  REQUIRE(Db(pass, 50.0) < -20.0);
+  Band all{Band::Type::AllPass, 1000.0, 0.0, 0.7, true};
+  REQUIRE_THAT(Db(all, 300.0), WithinAbs(0.0, 0.01));
+  REQUIRE_THAT(Db(all, 5000.0), WithinAbs(0.0, 0.01));
+}

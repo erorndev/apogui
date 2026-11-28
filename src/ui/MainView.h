@@ -62,7 +62,8 @@ public:
   void ImportProfile(Profile imported);
   void SwitchProfile(Profile next);
   void SetShowPhase(bool show) { showPhase_ = show; }
-  enum class BulkOp { Flatten, Expand, Compress, ShiftUp, ShiftDown, Clear };
+  enum class BulkOp { Flatten, Expand, Compress, ShiftUp, ShiftDown, Clear,
+                      GraphicEq };
   void ApplyBulk(BulkOp op);
   void AdjustTone(Tone tone, double deltaDb);
   bool SetSpectrum(const std::vector<float> &bands);
@@ -77,6 +78,7 @@ public:
   bool SetStatus(Status status, std::wstring text);
   void SetEnabled(bool enabled);
   void SetCrossfeed(int level);
+  void SetPlugins(std::vector<VstPlugin> plugins);
   void BeginHotkeyCapture(std::wstring target);
   bool CapturingHotkey() const { return capture_.has_value(); }
   bool OnHotkeyKey(UINT key, uint32_t modifiers);

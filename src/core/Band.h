@@ -5,7 +5,16 @@
 namespace apo {
 
 struct Band {
-  enum class Type { Peaking, LowShelf, HighShelf, LowPass, HighPass };
+  enum class Type {
+    Peaking,
+    LowShelf,
+    HighShelf,
+    LowPass,
+    HighPass,
+    Notch,
+    BandPass,
+    AllPass
+  };
 
   Type type = Type::Peaking;
   double frequencyHz = 1000.0;
@@ -18,7 +27,8 @@ struct Band {
 
 inline constexpr Band::Type kBandTypes[] = {
     Band::Type::Peaking, Band::Type::LowShelf, Band::Type::HighShelf,
-    Band::Type::LowPass, Band::Type::HighPass,
+    Band::Type::LowPass, Band::Type::HighPass,  Band::Type::Notch,
+    Band::Type::BandPass, Band::Type::AllPass,
 };
 
 std::string_view TypeCode(Band::Type type);

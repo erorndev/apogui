@@ -2,6 +2,7 @@
 
 #include "core/ApoConfig.h"
 #include "core/Band.h"
+#include "core/VstPlugin.h"
 
 #include <filesystem>
 #include <optional>
@@ -46,6 +47,7 @@ struct Profile {
   int crossfeed = 0;
   std::vector<Band> bands;
   std::vector<ChannelEq> channels;
+  std::vector<VstPlugin> plugins;
 
   bool operator==(const Profile &) const = default;
 };

@@ -166,6 +166,12 @@ std::wstring TypeText(Band::Type type) {
     return L"High cut";
   case Band::Type::HighPass:
     return L"Low cut";
+  case Band::Type::Notch:
+    return L"Notch";
+  case Band::Type::BandPass:
+    return L"Band pass";
+  case Band::Type::AllPass:
+    return L"All pass";
   }
   return L"";
 }
@@ -201,6 +207,15 @@ std::wstring DescribeBand(size_t index, const Band &band) {
     return prefix + L"removes sound above " + HzText(band.frequencyHz) + L".";
   case Band::Type::HighPass:
     return prefix + L"removes sound below " + HzText(band.frequencyHz) + L".";
+  case Band::Type::Notch:
+    return prefix + L"removes a narrow slice around " +
+           HzText(band.frequencyHz) + L".";
+  case Band::Type::BandPass:
+    return prefix + L"keeps only sound around " + HzText(band.frequencyHz) +
+           L".";
+  case Band::Type::AllPass:
+    return prefix + L"shifts phase around " + HzText(band.frequencyHz) +
+           L" without changing level.";
   }
   return prefix;
 }
@@ -525,10 +540,19 @@ void MainView::SetCrossfeed(int level) {
   Refresh();
 }
 
+void MainView::SetPlugins(std::vector<VstPlugin> plugins) {
+  if (profile_.plugins == plugins)
+    return;
+  Checkpoint();
+  profile_.plugins = std::move(plugins);
+  Refresh();
+}
+
 void MainView::ReplaceEqualizer(Profile next) {
   Checkpoint();
   next.device = profile_.device;
   next.crossfeed = profile_.crossfeed;
+  next.plugins = profile_.plugins;
   profile_ = std::move(next);
   editor_.reset();
   drag_.reset();
@@ -610,6 +634,18 @@ void MainView::AdjustTone(Tone tone, double deltaDb) {
 
 void MainView::ApplyBulk(BulkOp op) {
   std::vector<Band> &bands = Bands();
+  if (op == BulkOp::GraphicEq) {
+    Checkpoint();
+    bands.clear();
+    for (double hz : {31.0, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0,
+                      4000.0, 8000.0, 16000.0})
+      bands.push_back(Band{Band::Type::Peaking, hz, 0.0, 1.41, true});
+    selected_.reset();
+    hovered_.reset();
+    RebuildRows();
+    Refresh();
+    return;
+  }
   if (bands.empty())
     return;
   Checkpoint();
@@ -639,6 +675,7 @@ void MainView::ApplyBulk(BulkOp op) {
       band.frequencyHz = ShiftOctaves(band.frequencyHz, -kShiftOctaves);
       break;
     case BulkOp::Clear:
+    case BulkOp::GraphicEq:
       break;
     }
     band.gainDb = std::clamp(band.gainDb, kMinGainDb, kMaxGainDb);
