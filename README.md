@@ -2,6 +2,12 @@
 
 apogui is a modern frontend for [equalizer apo](https://sourceforge.net/projects/equalizerapo/)
 
+![the main window](docs/screenshots/main.png)
+
+| find your headphones | about |
+| --- | --- |
+| ![picking a headphone eq from autoeq](docs/screenshots/headphones.png) | ![about window](docs/screenshots/about.png) |
+
 ## what you need
 
 - windows 10 or 11
@@ -9,7 +15,9 @@ apogui is a modern frontend for [equalizer apo](https://sourceforge.net/projects
 
 ## install
 
-since its portable, you can just download `ApoGUI.exe` and run it
+grab `ApoGUI-Setup.msi` from the [latest release](https://github.com/erorndev/apogui/releases/latest) for a normal install (start menu, uninstall from settings, no admin needed)
+
+or since its portable, you can just download `ApoGUI.exe` and run it
 
 ### where is stuff
 
