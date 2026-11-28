@@ -63,7 +63,7 @@ void Renderer::Resize(UINT width, UINT height) {
   CreateTargetBitmap();
 }
 
-void Renderer::SetBackground(uint32_t rgb) {
+void Renderer::SetBackground(unsigned int rgb) {
   if (!swapChain_)
     return;
   DXGI_RGBA color{((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f,
