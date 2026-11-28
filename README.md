@@ -9,7 +9,7 @@ apogui is a modern frontend for [equalizer apo](https://sourceforge.net/projects
 
 ## install
 
-since its portable, you can just install `ApoGUI.exe`
+since its portable, you can just download `ApoGUI.exe` and run it
 
 ### where is stuff
 
@@ -46,7 +46,7 @@ since its portable, you can just install `ApoGUI.exe`
 you'll need visual studio 2022 (or the build tools) with the c++ workload, cmake 3.24+ and ninja
 
 ```powershell
-git clone --recursive <repository-url>
+git clone --recursive https://github.com/erorndev/apogui.git
 cmake --preset release
 cmake --build --preset release
 ctest --preset release
@@ -56,4 +56,4 @@ the exe ends up in `build\release\ApoGUI.exe`. if you cloned without `--recursiv
 
 ## honorable mention
 
-none of this works without [equalizer apo](https://sourceforge.net/projects/equalizerapo/), and the headphone data comes from [autoeq](https://github.com/jaakkopasanen/AutoEq). i also use on [yoga](https://github.com/facebook/yoga), [rapidyaml](https://github.com/biojppm/rapidyaml), [kiss fft](https://github.com/mborgerding/kissfft) and [catch2](https://github.com/catchorg/Catch2).
+none of this works without [equalizer apo](https://sourceforge.net/projects/equalizerapo/), and the headphone data comes from [autoeq](https://github.com/jaakkopasanen/AutoEq). i also use [yoga](https://github.com/facebook/yoga), [rapidyaml](https://github.com/biojppm/rapidyaml), [kiss fft](https://github.com/mborgerding/kissfft) and [catch2](https://github.com/catchorg/Catch2).
