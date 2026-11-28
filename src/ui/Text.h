@@ -5,6 +5,7 @@
 #include <wrl/client.h>
 
 #include <map>
+#include <string>
 #include <string_view>
 #include <tuple>
 
@@ -27,8 +28,12 @@ public:
 
 private:
   IDWriteTextFormat *Format(const TextStyle &style);
+  void LoadEmbeddedFont();
 
   Microsoft::WRL::ComPtr<IDWriteFactory> factory_;
+  Microsoft::WRL::ComPtr<IUnknown> fontLoader_;
+  Microsoft::WRL::ComPtr<IDWriteFontCollection> collection_;
+  std::wstring family_ = L"Segoe UI";
   std::map<std::tuple<float, int, int, bool>,
            Microsoft::WRL::ComPtr<IDWriteTextFormat>>
       formats_;
