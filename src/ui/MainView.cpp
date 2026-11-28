@@ -1,5 +1,7 @@
 #include "ui/MainView.h"
 
+#include "ui/ResponseCurve.h"
+
 #include <wrl/client.h>
 
 #include <format>
@@ -86,6 +88,7 @@ void MainView::Draw(ID2D1DeviceContext *ctx, Text &text) {
 
   D2D1_RECT_F curveRect = AbsoluteRect(curve_);
   ctx->FillRectangle(curveRect, surface.Get());
+  DrawResponseCurve(ctx, text, config_, curveRect);
 
   ctx->FillRectangle(AbsoluteRect(panel_), surface.Get());
   for (size_t i = 0; i < rows_.size(); ++i) {

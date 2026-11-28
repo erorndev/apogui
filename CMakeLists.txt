@@ -50,6 +50,8 @@ add_executable(ApoGUI WIN32
   src/ui/MainView.h
   src/ui/Renderer.cpp
   src/ui/Renderer.h
+  src/ui/ResponseCurve.cpp
+  src/ui/ResponseCurve.h
   src/ui/Text.cpp
   src/ui/Text.h
 )

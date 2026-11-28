@@ -5,19 +5,25 @@
 #include "ui/Text.h"
 
 #include <windows.h>
+#include <shellapi.h>
 
 #include <filesystem>
 #include <memory>
 
 namespace {
 
-std::unique_ptr<apo::MainView> CreateView() {
-  auto dir = apo::FindConfigDirectory();
-  if (!dir)
-    return std::make_unique<apo::MainView>(apo::ToApoConfig({}),
-                                           L"Equalizer APO not found");
+std::filesystem::path g_profileArg;
 
-  std::filesystem::path path = *dir / "apogui.yaml";
+std::unique_ptr<apo::MainView> CreateView() {
+  std::filesystem::path path = g_profileArg;
+  if (path.empty()) {
+    auto dir = apo::FindConfigDirectory();
+    if (!dir)
+      return std::make_unique<apo::MainView>(apo::ToApoConfig({}),
+                                             L"Equalizer APO not found");
+    path = *dir / "apogui.yaml";
+  }
+
   if (!std::filesystem::exists(path))
     return std::make_unique<apo::MainView>(apo::ToApoConfig({}),
                                            path.wstring() + L" not created yet");
@@ -77,6 +83,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+  int argc = 0;
+  LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  if (argv) {
+    if (argc > 1)
+      g_profileArg = argv[1];
+    LocalFree(argv);
+  }
 
   WNDCLASSW wc = {};
   wc.lpfnWndProc = WndProc;
