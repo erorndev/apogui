@@ -221,6 +221,17 @@ CurvePlot CurvePlot::For(const D2D1_RECT_F &rect, double rangeDb) {
           rangeDb};
 }
 
+double PeakResponseDb(const ApoConfig &config) {
+  double peak = -1000.0;
+  for (int i = 0; i <= kFitSamples; ++i) {
+    double hz = kCurveMinHz *
+                std::pow(kCurveMaxHz / kCurveMinHz,
+                         static_cast<double>(i) / kFitSamples);
+    peak = std::max(peak, ResponseDb(config, hz, kSampleRate));
+  }
+  return peak;
+}
+
 double FitRangeDb(const ApoConfig &config, const ApoConfig *reference) {
   double peak = 0.0;
   for (int i = 0; i <= kFitSamples; ++i) {

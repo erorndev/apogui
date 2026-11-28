@@ -37,6 +37,7 @@ struct CurveState {
 };
 
 double FitRangeDb(const ApoConfig &config, const ApoConfig *reference);
+double PeakResponseDb(const ApoConfig &config);
 
 D2D1_POINT_2F MarkerCenter(const CurvePlot &plot, const ApoConfig &config,
                            const Band &band);

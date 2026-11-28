@@ -63,6 +63,8 @@ public:
   enum class BulkOp { Flatten, Expand, Compress, ShiftUp, ShiftDown, Clear };
   void ApplyBulk(BulkOp op);
   bool SetSpectrum(const std::vector<float> &bands);
+  bool SetComparing(bool comparing);
+  bool Editing() const { return editor_.has_value() || capture_.has_value(); }
   const std::vector<Band> &CurrentBands() const { return Bands(); }
   void SetChannel(const std::string &channel);
   const std::string &Channel() const { return channel_; }
@@ -165,6 +167,8 @@ private:
   std::optional<ApoConfig> reference_;
   std::vector<float> spectrum_;
   double rangeDb_ = 15.0;
+  double peakDb_ = 0.0;
+  bool comparing_ = false;
   bool spectrumVisible_ = false;
   std::string channel_;
   std::wstring message_;

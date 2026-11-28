@@ -35,6 +35,7 @@ namespace {
 
 std::filesystem::path g_profileArg;
 bool g_startHidden = false;
+bool g_comparing = false;
 std::wstring g_presetArg;
 constexpr ULONG_PTR kApplyPresetData = 0x41504F47;
 
@@ -106,16 +107,31 @@ apo::Palette g_palette;
 void SaveNow() {
   if (g_profilePath.empty())
     return;
-  const apo::Profile &profile = g_view->GetProfile();
+  apo::Profile profile = g_view->GetProfile();
   std::filesystem::path apoFile = g_profilePath.parent_path() / apo::kApoFile;
-  bool saved = apo::SaveProfile(g_profilePath, profile) &&
-               apo::SaveConfig(apoFile, apo::ToApoConfig(profile));
+  bool saved = apo::SaveProfile(g_profilePath, profile);
+  if (g_comparing)
+    profile.enabled = false;
+  saved = saved && apo::SaveConfig(apoFile, apo::ToApoConfig(profile));
   g_view->SetMessage(saved ? L""
                            : L"Couldn't save. Check that the Equalizer APO "
                              L"config folder is writable.");
 }
 
 void HandleAction(HWND hwnd, const apo::ViewAction &action);
+
+void SetComparing(HWND hwnd, bool comparing) {
+  if (g_comparing == comparing || g_profilePath.empty())
+    return;
+  g_comparing = comparing;
+  apo::Profile profile = g_view->GetProfile();
+  if (comparing)
+    profile.enabled = false;
+  apo::SaveConfig(g_profilePath.parent_path() / apo::kApoFile,
+                  apo::ToApoConfig(profile));
+  g_view->SetComparing(comparing);
+  InvalidateRect(hwnd, nullptr, FALSE);
+}
 
 apo::TrayIcon g_tray;
 bool g_quitting = false;
@@ -1068,6 +1084,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == WM_SYSKEYDOWN)
       break;
+    if (wp == 'B' && !g_view->Editing() && GetKeyState(VK_CONTROL) >= 0) {
+      if (!(lp & (1 << 30)))
+        SetComparing(hwnd, true);
+      return 0;
+    }
     AfterInput(hwnd, g_view->OnKey(wp, GetKeyState(VK_SHIFT) < 0,
                                    GetKeyState(VK_CONTROL) < 0));
     return 0;
@@ -1093,7 +1114,16 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     AfterInput(hwnd, true);
     return 0;
+  case WM_KEYUP:
+    if (wp == 'B')
+      SetComparing(hwnd, false);
+    return 0;
+  case WM_KILLFOCUS:
+    SetComparing(hwnd, false);
+    break;
   case WM_CHAR:
+    if ((wp == 'b' || wp == 'B') && g_comparing)
+      return 0;
     AfterInput(hwnd, g_view->OnChar(static_cast<wchar_t>(wp)));
     return 0;
   case WM_LBUTTONDBLCLK:

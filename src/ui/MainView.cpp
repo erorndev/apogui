@@ -51,6 +51,7 @@ constexpr double kExpandFactor = 1.25;
 constexpr double kShiftOctaves = 1.0 / 3.0;
 constexpr float kSpectrumFloorDb = -90.0f;
 constexpr float kSpectrumDecayDb = 1.5f;
+constexpr double kClipWarningDb = 0.5;
 constexpr wchar_t kChevronGlyph[] = L"";
 constexpr wchar_t kCheckGlyph[] = L"";
 constexpr wchar_t kMoreGlyph[] = L"";
@@ -63,9 +64,9 @@ struct Column {
 };
 
 constexpr Column kIndexColumn{0.0f, 20.0f};
-constexpr Column kTypeColumn{32.0f, 40.0f};
-constexpr Column kFreqColumn{72.0f, 72.0f};
-constexpr Column kGainColumn{144.0f, 64.0f};
+constexpr Column kTypeColumn{28.0f, 66.0f};
+constexpr Column kFreqColumn{94.0f, 54.0f};
+constexpr Column kGainColumn{148.0f, 60.0f};
 constexpr Column kQColumn{208.0f, 44.0f};
 constexpr Column kStateColumn{252.0f, 48.0f};
 
@@ -152,8 +153,54 @@ std::wstring DeviceText(const std::string &device) {
 bool IsNumericField(int field) { return field <= 3; }
 
 std::wstring TypeText(Band::Type type) {
-  std::string_view code = TypeCode(type);
-  return std::wstring(code.begin(), code.end());
+  switch (type) {
+  case Band::Type::Peaking:
+    return L"Bell";
+  case Band::Type::LowShelf:
+    return L"Low shelf";
+  case Band::Type::HighShelf:
+    return L"High shelf";
+  case Band::Type::LowPass:
+    return L"High cut";
+  case Band::Type::HighPass:
+    return L"Low cut";
+  }
+  return L"";
+}
+
+std::wstring HzText(double hz) {
+  return hz >= 1000.0 ? std::format(L"{:.3g} kHz", hz / 1000.0)
+                      : std::format(L"{:.0f} Hz", hz);
+}
+
+std::wstring DescribeBand(size_t index, const Band &band) {
+  std::wstring prefix = std::format(L"Band {} ", index + 1);
+  if (!band.enabled)
+    return prefix + L"is off. Press Space to turn it on.";
+  double amount = std::abs(band.gainDb);
+  std::wstring verb = band.gainDb >= 0.0 ? L"boosts" : L"cuts";
+  switch (band.type) {
+  case Band::Type::Peaking:
+    if (amount < 0.05)
+      return prefix + L"is flat. Drag it up or down to change " +
+             HzText(band.frequencyHz) + L".";
+    return prefix + verb + std::format(L" around {} by {:.1f} dB. ",
+                                       HzText(band.frequencyHz), amount) +
+           (band.q >= 2.0 ? L"Narrow." : band.q <= 0.7 ? L"Wide." : L"");
+  case Band::Type::LowShelf:
+    return prefix + verb +
+           std::format(L" everything below {} by {:.1f} dB.",
+                       HzText(band.frequencyHz), amount);
+  case Band::Type::HighShelf:
+    return prefix + verb +
+           std::format(L" everything above {} by {:.1f} dB.",
+                       HzText(band.frequencyHz), amount);
+  case Band::Type::LowPass:
+    return prefix + L"removes sound above " + HzText(band.frequencyHz) + L".";
+  case Band::Type::HighPass:
+    return prefix + L"removes sound below " + HzText(band.frequencyHz) + L".";
+  }
+  return prefix;
 }
 
 double RoundTo(double value, double perUnit) {
@@ -330,6 +377,7 @@ void MainView::UpdateCurve() {
   reference_.reset();
   if (!channel_.empty())
     reference_ = ResponseConfig(profile_, "");
+  peakDb_ = PeakResponseDb(config_);
   double fit = FitRangeDb(config_, reference_ ? &*reference_ : nullptr);
   rangeDb_ = drag_ ? std::max(rangeDb_, fit) : fit;
 }
@@ -508,6 +556,13 @@ void MainView::SetDevice(const std::string &device) {
   Checkpoint();
   profile_.device = device;
   Refresh();
+}
+
+bool MainView::SetComparing(bool comparing) {
+  if (comparing_ == comparing)
+    return false;
+  comparing_ = comparing;
+  return true;
 }
 
 bool MainView::SetSpectrum(const std::vector<float> &bands) {
@@ -1077,7 +1132,7 @@ void MainView::Draw(ID2D1DeviceContext *ctx, Text &text) {
   DrawToolbar(ctx, text);
   DrawChartHeader(ctx, text);
   Palette curvePalette = palette_;
-  if (!profile_.enabled)
+  if (!profile_.enabled || comparing_)
     curvePalette.accent = palette_.secondaryLabel;
   DrawResponseCurve(ctx, text, brushes_, curvePalette, config_,
                     AbsoluteRect(curve_),
@@ -1104,15 +1159,32 @@ void MainView::DrawChartHeader(ID2D1DeviceContext *ctx, Text &text) {
             brushes_.Get(ctx, palette_.label), theme::kTitle);
 
   std::wstring summary = message_;
-  if (summary.empty()) {
+  Color ink = palette_.secondaryLabel;
+  std::optional<size_t> focus =
+      drag_ ? std::optional(drag_->band) : hovered_ ? hovered_ : selected_;
+  if (!summary.empty()) {
+    ink = palette_.error;
+  } else if (comparing_) {
+    summary = L"Equalizer bypassed while you hold B";
+    ink = palette_.accent;
+  } else if (focus && *focus < Bands().size()) {
+    summary = DescribeBand(*focus, Bands()[*focus]);
+    ink = palette_.label;
+  } else if (peakDb_ > kClipWarningDb && profile_.enabled) {
+    summary = std::format(L"Peaks at {:+.1f} dB and may distort. Lower the "
+                          L"preamp or turn on Prevent clipping.",
+                          peakDb_);
+    ink = palette_.error;
+  } else {
     size_t on = 0;
     for (const Band &band : Bands())
       on += band.enabled ? 1 : 0;
-    summary = std::format(L"{} of {} bands on", on, Bands().size());
-
+    summary = std::format(L"{} of {} bands on. Hold B to compare with the "
+                          L"equalizer off.",
+                          on, Bands().size());
   }
-  text.Draw(ctx, summary, BottomHalf(header),
-            brushes_.Get(ctx, palette_.secondaryLabel), theme::kCaption);
+  text.Draw(ctx, summary, BottomHalf(header), brushes_.Get(ctx, ink),
+            theme::kCaption);
   DrawPreampControls(ctx, text, header);
 }
 
