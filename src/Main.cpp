@@ -1308,7 +1308,7 @@ void InstallUpdate(HWND hwnd) {
     return;
   g_downloading = true;
   std::thread([hwnd, url = g_update->downloadUrl] {
-    auto *body = new std::optional<std::string>(apo::HttpGet(url));
+    auto *body = new std::optional<std::string>(apo::HttpGet(url, apo::kMaxUpdateBytes));
     if (!PostMessageW(hwnd, kUpdateDownloaded, 0,
                       reinterpret_cast<LPARAM>(body)))
       delete body;

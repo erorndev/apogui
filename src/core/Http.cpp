@@ -25,7 +25,7 @@ std::wstring Widen(const std::string &s) {
 
 }
 
-std::optional<std::string> HttpGet(const std::string &url) {
+std::optional<std::string> HttpGet(const std::string &url, size_t maxBytes) {
   std::wstring wide = Widen(url);
   URL_COMPONENTS parts{sizeof(parts)};
   wchar_t host[256]{};
@@ -70,6 +70,8 @@ std::optional<std::string> HttpGet(const std::string &url) {
       return std::nullopt;
     if (available == 0)
       break;
+    if (body.size() + available > maxBytes)
+      return std::nullopt;
     size_t offset = body.size();
     body.resize(offset + available);
     DWORD read = 0;

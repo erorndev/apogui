@@ -48,7 +48,9 @@ std::optional<Release> ParseLatestRelease(std::string_view json) {
     auto url = StringAfter(json, "\"browser_download_url\"", from);
     if (!url)
       return std::nullopt;
-    if (url->ends_with("/ApoGUI.exe"))
+    if (url->starts_with(kReleaseDownloadPrefix) &&
+        url->ends_with("/ApoGUI.exe") &&
+        url->find("..") == std::string::npos)
       return Release{*tag, *url};
     from = json.find("\"browser_download_url\"", from) + 1;
   }
