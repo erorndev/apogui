@@ -83,7 +83,7 @@ private:
     bool moved = false;
   };
 
-  enum class Field { Frequency, Gain, Q, Preamp, Name };
+  enum class Field { Frequency, Gain, Q, Preamp, Name, Delay };
 
   struct Editor {
     size_t band;
@@ -104,7 +104,10 @@ private:
     Clipping,
     FixConfig,
     Power,
-    More
+    More,
+    Delay,
+    Mute,
+    Invert
   };
 
   std::optional<size_t> HitTest(float x, float y) const;
@@ -121,6 +124,12 @@ private:
   void Refresh();
   void UpdateCurve();
   std::vector<Band> &Bands();
+  ChannelEq *Section();
+  float DrawCheckbox(ID2D1DeviceContext *ctx, Text &text, Button button,
+                     float x, float centerY, std::wstring_view label,
+                     bool checked);
+  void DrawSectionControls(ID2D1DeviceContext *ctx, Text &text,
+                           const D2D1_RECT_F &row);
   const std::vector<Band> &Bands() const;
   bool PressButton(Button button);
   void DrawButton(ID2D1DeviceContext *ctx, Text &text, Button button,

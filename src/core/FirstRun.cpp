@@ -4,6 +4,7 @@
 #include "core/TextFile.h"
 
 #include <cctype>
+#include <charconv>
 #include <format>
 
 namespace apo {
@@ -67,16 +68,23 @@ ApoConfig LoadResolved(const std::filesystem::path &file) {
 
 ImportResult ImportProfile(const ApoConfig &resolved) {
   ImportResult result;
-  std::vector<Band> *target = &result.profile.bands;
+  std::string current;
+  auto section = [&](const std::string &code) -> ChannelEq & {
+    if (ChannelEq *eq = FindChannel(result.profile, code))
+      return *eq;
+    result.profile.channels.push_back(ChannelEq{code, {}});
+    return result.profile.channels.back();
+  };
   for (const ConfigEntry &entry : resolved.entries) {
     if (const auto *preamp = std::get_if<Preamp>(&entry)) {
-      if (target == &result.profile.bands)
+      if (current.empty())
         result.profile.preampDb += preamp->gainDb;
       else
         result.unsupported.push_back(
             std::format("Preamp: {} dB (per channel)", preamp->gainDb));
     } else if (const auto *band = std::get_if<Band>(&entry)) {
-      target->push_back(*band);
+      (current.empty() ? result.profile.bands : section(current).bands)
+          .push_back(*band);
     } else {
       const std::string &raw = std::get<std::string>(entry);
       std::string_view line = Trim(raw);
@@ -87,18 +95,39 @@ ImportResult ImportProfile(const ApoConfig &resolved) {
         continue;
       }
       if (auto channel = ValueOf(line, "Channel:")) {
-        if (IsAll(*channel)) {
-          target = &result.profile.bands;
+        current = IsAll(*channel) ? std::string() : std::string(*channel);
+        if (!current.empty())
+          section(current);
+        continue;
+      }
+      if (auto delay = ValueOf(line, "Delay:"); delay && !current.empty()) {
+        std::string_view value = *delay;
+        if (auto ms = value.find("ms"); ms != std::string_view::npos)
+          value = Trim(value.substr(0, ms));
+        double parsed = 0.0;
+        auto [end, ec] =
+            std::from_chars(value.data(), value.data() + value.size(), parsed);
+        if (ec == std::errc{} && end == value.data() + value.size() &&
+            parsed >= 0.0) {
+          section(current).delayMs += parsed;
           continue;
         }
-        std::string code(*channel);
-        ChannelEq *eq = FindChannel(result.profile, code);
-        if (!eq) {
-          result.profile.channels.push_back(ChannelEq{code, {}});
-          eq = &result.profile.channels.back();
+      }
+      if (auto copy = ValueOf(line, "Copy:")) {
+        std::string_view rule = *copy;
+        size_t eq = rule.find('=');
+        if (eq != std::string_view::npos && rule.find(' ') == std::string_view::npos) {
+          std::string code(rule.substr(0, eq));
+          std::string_view source = rule.substr(eq + 1);
+          if (source == "0") {
+            section(code).mute = true;
+            continue;
+          }
+          if (source == "-1*" + code || source == "-" + code) {
+            section(code).invert = true;
+            continue;
+          }
         }
-        target = &eq->bands;
-        continue;
       }
       result.unsupported.push_back(raw);
     }

@@ -59,6 +59,15 @@ std::optional<double> ParseGain(std::string_view text) {
   return ToNumber(s);
 }
 
+std::optional<double> ParseDelay(std::string_view text) {
+  std::string s = Normalize(text);
+  StripSuffix(s, "ms");
+  auto value = ToNumber(s);
+  if (!value || *value < 0.0)
+    return std::nullopt;
+  return value;
+}
+
 std::optional<double> ParseQ(std::string_view text) {
   auto value = ToNumber(Normalize(text));
   if (!value || *value <= 0.0)

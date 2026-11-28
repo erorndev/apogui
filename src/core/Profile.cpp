@@ -213,6 +213,23 @@ std::optional<Profile> ParseProfile(std::string_view yaml) {
         ChannelEq eq{*code, {}};
         if (!ReadBands(child.find_child("bands"), eq.bands))
           return std::nullopt;
+        ryml::ConstNodeRef delay = child.find_child("delay_ms");
+        if (delay.readable()) {
+          auto value = ReadDouble(delay);
+          if (!value || *value < 0.0)
+            return std::nullopt;
+          eq.delayMs = *value;
+        }
+        for (auto [key, target] : {std::pair{"mute", &eq.mute},
+                                   std::pair{"invert", &eq.invert}}) {
+          ryml::ConstNodeRef node = child.find_child(ryml::to_csubstr(key));
+          if (!node.readable())
+            continue;
+          auto value = ReadBool(node);
+          if (!value)
+            return std::nullopt;
+          *target = *value;
+        }
         profile.channels.push_back(std::move(eq));
       }
     }
@@ -244,17 +261,23 @@ std::string SerializeProfile(const Profile &profile) {
   WriteBands(tree, root["bands"], profile.bands);
 
   bool any = std::ranges::any_of(profile.channels, [](const ChannelEq &eq) {
-    return !eq.bands.empty();
+    return !eq.Empty();
   });
   if (any) {
     ryml::NodeRef channels = root["channels"];
     channels.set_seq();
     for (const ChannelEq &eq : profile.channels) {
-      if (eq.bands.empty())
+      if (eq.Empty())
         continue;
       ryml::NodeRef node = channels.append_child();
       node.set_map();
       node["channel"].set_val(Arena(tree, eq.channel));
+      if (eq.delayMs > 0.0)
+        node["delay_ms"].set_val(Arena(tree, std::format("{}", eq.delayMs)));
+      if (eq.mute)
+        node["mute"].set_val("true");
+      if (eq.invert)
+        node["invert"].set_val("true");
       WriteBands(tree, node["bands"], eq.bands);
     }
   }
@@ -275,15 +298,31 @@ ApoConfig ToApoConfig(const Profile &profile) {
 
   bool sections = false;
   for (const ChannelEq &eq : profile.channels) {
-    if (eq.bands.empty())
+    if (eq.bands.empty() && eq.delayMs <= 0.0)
       continue;
     sections = true;
     config.entries.emplace_back("Channel: " + eq.channel);
     for (const Band &band : eq.bands)
       config.entries.emplace_back(band);
+    if (eq.delayMs > 0.0)
+      config.entries.emplace_back(std::format("Delay: {} ms", eq.delayMs));
   }
   if (sections)
     config.entries.emplace_back(std::string("Channel: all"));
+  for (const ChannelEq &eq : profile.channels) {
+    if (!eq.mute && !eq.invert)
+      continue;
+    std::string_view codes = eq.channel;
+    while (!codes.empty()) {
+      size_t space = codes.find(' ');
+      std::string code(codes.substr(0, space));
+      codes = space == std::string_view::npos ? "" : codes.substr(space + 1);
+      if (code.empty())
+        continue;
+      config.entries.emplace_back(
+          "Copy: " + code + "=" + (eq.mute ? std::string("0") : "-1*" + code));
+    }
+  }
   return config;
 }
 
@@ -311,7 +350,7 @@ Profile EqualizerOnly(Profile profile) {
   profile.preset.clear();
   profile.enabled = true;
   std::erase_if(profile.channels,
-                [](const ChannelEq &eq) { return eq.bands.empty(); });
+                [](const ChannelEq &eq) { return eq.Empty(); });
   return profile;
 }
 

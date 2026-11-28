@@ -88,6 +88,25 @@ TEST_CASE("Import takes a leading channel") {
   REQUIRE(result.profile.channels[0].bands.size() == 1);
 }
 
+TEST_CASE("Delay, mute and invert round-trip through APO text") {
+  apo::Profile profile;
+  profile.channels.push_back({"SUB", {}, 12.5, false, false});
+  profile.channels.push_back({"RL RR", {}, 0.0, true, false});
+  profile.channels.push_back({"C", {}, 0.0, false, true});
+  apo::ApoConfig config = apo::ToApoConfig(profile);
+
+  apo::ImportResult result = apo::ImportProfile(config);
+  REQUIRE(result.unsupported.empty());
+  REQUIRE(apo::FindChannel(result.profile, "SUB")->delayMs == 12.5);
+  REQUIRE(apo::FindChannel(result.profile, "RL")->mute);
+  REQUIRE(apo::FindChannel(result.profile, "RR")->mute);
+  REQUIRE(apo::FindChannel(result.profile, "C")->invert);
+
+  auto parsed = apo::ParseProfile(apo::SerializeProfile(profile));
+  REQUIRE(parsed);
+  REQUIRE(parsed->channels == profile.channels);
+}
+
 TEST_CASE("Import splits channel sections") {
   apo::ApoConfig config =
       apo::ParseConfig("Filter 1: ON PK Fc 100 Hz Gain 1 dB Q 1\r\n"

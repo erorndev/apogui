@@ -14,7 +14,13 @@ namespace apo {
 struct ChannelEq {
   std::string channel;
   std::vector<Band> bands;
+  double delayMs = 0.0;
+  bool mute = false;
+  bool invert = false;
 
+  bool Empty() const {
+    return bands.empty() && delayMs == 0.0 && !mute && !invert;
+  }
   bool operator==(const ChannelEq &) const = default;
 };
 

@@ -45,6 +45,7 @@ constexpr float kNameFieldWidth = 220.0f;
 constexpr size_t kMaxNameLength = 64;
 constexpr double kMinPreampDb = -30.0;
 constexpr double kMaxPreampDb = 20.0;
+constexpr double kMaxDelayMs = 1000.0;
 constexpr wchar_t kChevronGlyph[] = L"";
 constexpr wchar_t kCheckGlyph[] = L"";
 constexpr wchar_t kMoreGlyph[] = L"";
@@ -79,7 +80,8 @@ D2D1_RECT_F FieldRect(const D2D1_RECT_F &row, Column column) {
 }
 
 bool IsFieldChar(wchar_t c) {
-  return (c >= L'0' && c <= L'9') || wcschr(L".,+-kKhHzZdDbB ", c) != nullptr;
+  return (c >= L'0' && c <= L'9') ||
+         wcschr(L".,+-kKhHzZdDbBmMsS ", c) != nullptr;
 }
 
 std::string Narrow(const std::wstring &text) {
@@ -329,6 +331,77 @@ std::vector<Band> &MainView::Bands() {
     return eq->bands;
   profile_.channels.push_back(ChannelEq{channel_, {}});
   return profile_.channels.back().bands;
+}
+
+ChannelEq *MainView::Section() {
+  if (channel_.empty())
+    return nullptr;
+  Bands();
+  return FindChannel(profile_, channel_);
+}
+
+float MainView::DrawCheckbox(ID2D1DeviceContext *ctx, Text &text,
+                             Button button, float x, float centerY,
+                             std::wstring_view label, bool checked) {
+  float width = kCheckboxSize + theme::kSpaceSm +
+                text.Measure(label, theme::kCaption) + kButtonPadding * 2.0f;
+  D2D1_RECT_F rect = D2D1::RectF(x, centerY - kButtonHeight * 0.5f, x + width,
+                                 centerY + kButtonHeight * 0.5f);
+  buttons_.emplace_back(button, rect);
+  if (hoveredButton_ == button)
+    ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, 4.0f, 4.0f),
+                              brushes_.Get(ctx, {palette_.label.rgb, 0.08f}));
+  D2D1_RECT_F box = D2D1::RectF(
+      rect.left + kButtonPadding, centerY - kCheckboxSize * 0.5f,
+      rect.left + kButtonPadding + kCheckboxSize, centerY + kCheckboxSize * 0.5f);
+  if (checked) {
+    ctx->FillRoundedRectangle(D2D1::RoundedRect(box, 3.0f, 3.0f),
+                              brushes_.Get(ctx, palette_.accent));
+    text.Draw(ctx, kCheckGlyph, box, brushes_.Get(ctx, palette_.onAccent),
+              theme::kCaptionGlyph);
+  } else {
+    D2D1_RECT_F outline = D2D1::RectF(box.left + 0.5f, box.top + 0.5f,
+                                      box.right - 0.5f, box.bottom - 0.5f);
+    ctx->DrawRoundedRectangle(D2D1::RoundedRect(outline, 3.0f, 3.0f),
+                              brushes_.Get(ctx, palette_.secondaryLabel), 1.0f);
+  }
+  text.Draw(ctx, label,
+            D2D1::RectF(box.right + theme::kSpaceSm, rect.top,
+                        rect.right - kButtonPadding, rect.bottom),
+            brushes_.Get(ctx, palette_.label), theme::kCaption);
+  return rect.right;
+}
+
+void MainView::DrawSectionControls(ID2D1DeviceContext *ctx, Text &text,
+                                   const D2D1_RECT_F &row) {
+  const ChannelEq *eq = FindChannel(profile_, channel_);
+  float centerY = (row.top + row.bottom) * 0.5f;
+  float x = row.left - kButtonPadding;
+
+  float labelWidth = text.Measure(L"Delay", theme::kCaption);
+  text.Draw(ctx, L"Delay", D2D1::RectF(x + kButtonPadding, row.top,
+                                       x + kButtonPadding + labelWidth + 2.0f,
+                                       row.bottom),
+            brushes_.Get(ctx, palette_.secondaryLabel), theme::kCaption);
+  x += kButtonPadding + labelWidth + 2.0f;
+  std::wstring value = std::format(L"{:.1f} ms", eq ? eq->delayMs : 0.0);
+  float valueWidth =
+      std::max(text.Measure(value, theme::kBody), 52.0f) + kButtonPadding * 2.0f;
+  D2D1_RECT_F field = D2D1::RectF(x, centerY - kButtonHeight * 0.5f,
+                                  x + valueWidth, centerY + kButtonHeight * 0.5f);
+  buttons_.emplace_back(Button::Delay, field);
+  if (!(editor_ && editor_->field == Field::Delay)) {
+    if (hoveredButton_ == Button::Delay)
+      ctx->FillRoundedRectangle(D2D1::RoundedRect(field, 4.0f, 4.0f),
+                                brushes_.Get(ctx, {palette_.label.rgb, 0.08f}));
+    text.Draw(ctx, value, field, brushes_.Get(ctx, palette_.label),
+              theme::kCaptionCenter);
+  }
+  x = field.right + theme::kSpaceSm;
+  x = DrawCheckbox(ctx, text, Button::Mute, x, centerY, L"Mute",
+                   eq && eq->mute);
+  DrawCheckbox(ctx, text, Button::Invert, x, centerY, L"Invert",
+               eq && eq->invert);
 }
 
 const std::vector<Band> &MainView::Bands() const {
@@ -592,6 +665,20 @@ bool MainView::PressButton(Button button) {
   case Button::More:
     action_ = ViewAction{ViewAction::Kind::MoreMenu, anchor};
     break;
+  case Button::Delay:
+    BeginEdit(0, Field::Delay);
+    break;
+  case Button::Mute:
+  case Button::Invert: {
+    Checkpoint();
+    ChannelEq *eq = Section();
+    if (!eq)
+      break;
+    bool &flag = button == Button::Mute ? eq->mute : eq->invert;
+    flag = !flag;
+    Refresh();
+    break;
+  }
   case Button::FixConfig:
     action_ = ViewAction{ViewAction::Kind::FixConfig, anchor};
     break;
@@ -979,11 +1066,10 @@ void MainView::DrawBandList(ID2D1DeviceContext *ctx, Text &text) {
     DrawButton(ctx, text, Button::Remove, remove, L"Remove", palette_.label,
                false);
   }
-  text.Draw(ctx,
-            channel_.empty()
-                ? L"Double-click the chart to add a band"
-                : ChannelText(channel_) + L" only, on top of all channels",
-            BottomHalf(title),
+  if (!channel_.empty())
+    DrawSectionControls(ctx, text, BottomHalf(title));
+  else
+    text.Draw(ctx, L"Double-click the chart to add a band", BottomHalf(title),
             secondary, theme::kCaption);
 
   D2D1_RECT_F head = AbsoluteRect(tableHeader_);
@@ -1073,6 +1159,8 @@ D2D1_RECT_F MainView::EditorRect() const {
   switch (editor_->field) {
   case Field::Preamp:
     return ButtonRect(Button::Preamp).value_or(D2D1_RECT_F{});
+  case Field::Delay:
+    return ButtonRect(Button::Delay).value_or(D2D1_RECT_F{});
   case Field::Name: {
     D2D1_RECT_F bar = AbsoluteRect(toolbar_);
     float centerY = (bar.top + bar.bottom) * 0.5f;
@@ -1094,6 +1182,11 @@ void MainView::BeginEdit(size_t band, Field field) {
   }
   if (field == Field::Name) {
     editor_ = Editor{0, field, L""};
+    return;
+  }
+  if (field == Field::Delay) {
+    const ChannelEq *eq = FindChannel(profile_, channel_);
+    editor_ = Editor{0, field, std::format(L"{}", eq ? eq->delayMs : 0.0)};
     return;
   }
   const Band &b = Bands()[band];
@@ -1139,6 +1232,18 @@ bool MainView::CommitEdit() {
     }
     Checkpoint();
     profile_.preampDb = RoundTo(*db, 10.0);
+    Refresh();
+    return true;
+  }
+  case Field::Delay: {
+    auto ms = ParseDelay(text);
+    if (!ms || *ms > kMaxDelayMs) {
+      editor_->error = L"Enter a delay from 0 to 1000 ms";
+      return false;
+    }
+    Checkpoint();
+    if (ChannelEq *eq = Section())
+      eq->delayMs = RoundTo(*ms, 10.0);
     Refresh();
     return true;
   }
@@ -1310,9 +1415,11 @@ void MainView::DrawEditor(ID2D1DeviceContext *ctx, Text &text) {
   if (invalid) {
     float messageWidth = text.Measure(editor_->error, theme::kCaption) +
                          kRowInset * 2.0f;
+    bool leftAligned = name || editor_->field == Field::Delay;
     D2D1_RECT_F message = D2D1::RectF(
-        name ? field.left : field.right - messageWidth, field.bottom + 2.0f,
-        name ? field.left + messageWidth : field.right,
+        leftAligned ? field.left : field.right - messageWidth,
+        field.bottom + 2.0f,
+        leftAligned ? field.left + messageWidth : field.right,
         field.bottom + 2.0f + kRowHeight * 0.75f);
     if (editor_->field <= Field::Q) {
       D2D1_RECT_F row = AbsoluteRect(rows_[editor_->band]);
