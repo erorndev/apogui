@@ -63,6 +63,14 @@ void Renderer::Resize(UINT width, UINT height) {
   CreateTargetBitmap();
 }
 
+void Renderer::SetBackground(uint32_t rgb) {
+  if (!swapChain_)
+    return;
+  DXGI_RGBA color{((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f,
+                  (rgb & 0xFF) / 255.0f, 1.0f};
+  swapChain_->SetBackgroundColor(&color);
+}
+
 void Renderer::SetDpi(float dpi) {
   dpi_ = dpi;
   if (!d2dContext_)

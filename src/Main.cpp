@@ -497,6 +497,7 @@ void ApplyAppearance(HWND hwnd) {
   g_palette = apo::SystemPalette();
   g_view->SetPalette(g_palette);
   apo::ApplyWindowAppearance(hwnd, g_palette);
+  g_renderer.SetBackground(g_palette.background.rgb);
 }
 
 int ResizeBorder(HWND hwnd) {
@@ -1554,6 +1555,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                  r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
     return 0;
   }
+  case WM_ERASEBKGND:
+    return 1;
   case WM_PAINT:
     ValidateRect(hwnd, nullptr);
     Draw(hwnd);
