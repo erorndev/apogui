@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ApoConfig.h"
+#include "ui/Brushes.h"
 #include "ui/Layout.h"
 #include "ui/Text.h"
 
@@ -17,12 +18,16 @@ public:
   void Draw(ID2D1DeviceContext *ctx, Text &text);
 
 private:
+  void DrawBandPanel(ID2D1DeviceContext *ctx, Text &text);
+
   ApoConfig config_;
   std::wstring status_;
+  Brushes brushes_;
   YogaTree root_;
   YGNodeRef header_ = nullptr;
   YGNodeRef curve_ = nullptr;
   YGNodeRef panel_ = nullptr;
+  YGNodeRef panelHeader_ = nullptr;
   std::vector<YGNodeRef> rows_;
   std::vector<const Band *> rowBands_;
 };

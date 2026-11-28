@@ -6,20 +6,30 @@
 
 #include <map>
 #include <string_view>
+#include <tuple>
 
 namespace apo {
+
+struct TextStyle {
+  float size = 13.0f;
+  DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
+  DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING;
+};
 
 class Text {
 public:
   bool Initialize();
   void Draw(ID2D1DeviceContext *ctx, std::wstring_view text,
-            const D2D1_RECT_F &rect, ID2D1Brush *brush, float size);
+            const D2D1_RECT_F &rect, ID2D1Brush *brush,
+            const TextStyle &style);
 
 private:
-  IDWriteTextFormat *Format(float size);
+  IDWriteTextFormat *Format(const TextStyle &style);
 
   Microsoft::WRL::ComPtr<IDWriteFactory> factory_;
-  std::map<float, Microsoft::WRL::ComPtr<IDWriteTextFormat>> formats_;
+  std::map<std::tuple<float, int, int>,
+           Microsoft::WRL::ComPtr<IDWriteTextFormat>>
+      formats_;
 };
 
 }

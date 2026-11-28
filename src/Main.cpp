@@ -6,6 +6,7 @@
 #include "ui/Text.h"
 
 #include <windows.h>
+#include <dwmapi.h>
 #include <shellapi.h>
 
 #include <filesystem>
@@ -134,6 +135,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
       nullptr, inst, nullptr);
   if (!hwnd)
     return 1;
+
+  BOOL dark = TRUE;
+  DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark,
+                        sizeof(dark));
+  COLORREF caption = RGB(0x0F, 0x17, 0x2A);
+  DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
   ShowWindow(hwnd, show);
 
   MSG msg;

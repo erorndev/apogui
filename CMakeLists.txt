@@ -46,6 +46,8 @@ target_link_libraries(apo_core PUBLIC ryml::ryml kissfft::kissfft)
 
 add_executable(ApoGUI WIN32
   src/Main.cpp
+  src/ui/Brushes.cpp
+  src/ui/Brushes.h
   src/ui/Layout.cpp
   src/ui/Layout.h
   src/ui/MainView.cpp
@@ -56,11 +58,12 @@ add_executable(ApoGUI WIN32
   src/ui/ResponseCurve.h
   src/ui/Text.cpp
   src/ui/Text.h
+  src/ui/Theme.h
 )
 target_link_libraries(ApoGUI PRIVATE
   apo_core
   yogacore
-  d3d11 dxgi d2d1 dwrite
+  d3d11 dxgi d2d1 dwrite dwmapi
 )
 target_compile_definitions(ApoGUI PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 

@@ -9,29 +9,32 @@ bool Text::Initialize() {
 }
 
 void Text::Draw(ID2D1DeviceContext *ctx, std::wstring_view text,
-                const D2D1_RECT_F &rect, ID2D1Brush *brush, float size) {
-  IDWriteTextFormat *format = Format(size);
+                const D2D1_RECT_F &rect, ID2D1Brush *brush,
+                const TextStyle &style) {
+  IDWriteTextFormat *format = Format(style);
   if (!format)
     return;
   ctx->DrawText(text.data(), static_cast<UINT32>(text.size()), format, rect,
                 brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
-IDWriteTextFormat *Text::Format(float size) {
-  auto it = formats_.find(size);
+IDWriteTextFormat *Text::Format(const TextStyle &style) {
+  auto key = std::make_tuple(style.size, static_cast<int>(style.weight),
+                             static_cast<int>(style.align));
+  auto it = formats_.find(key);
   if (it != formats_.end())
     return it->second.Get();
 
   Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
   if (FAILED(factory_->CreateTextFormat(
-          L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-          DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"en-us",
-          &format)))
+          L"Segoe UI", nullptr, style.weight, DWRITE_FONT_STYLE_NORMAL,
+          DWRITE_FONT_STRETCH_NORMAL, style.size, L"en-us", &format)))
     return nullptr;
 
+  format->SetTextAlignment(style.align);
   format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
   format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-  return formats_.emplace(size, format).first->second.Get();
+  return formats_.emplace(key, format).first->second.Get();
 }
 
 }
