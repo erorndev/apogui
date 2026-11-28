@@ -61,6 +61,7 @@ public:
   void LoadPreset(Profile preset, const std::wstring &name);
   void ImportProfile(Profile imported);
   void SwitchProfile(Profile next);
+  void SetShowPhase(bool show) { showPhase_ = show; }
   enum class BulkOp { Flatten, Expand, Compress, ShiftUp, ShiftDown, Clear };
   void ApplyBulk(BulkOp op);
   void AdjustTone(Tone tone, double deltaDb);
@@ -165,6 +166,7 @@ private:
   void DrawSeparator(ID2D1DeviceContext *ctx);
 
   Profile profile_;
+  bool showPhase_ = false;
   ApoConfig config_;
   std::optional<ApoConfig> reference_;
   std::vector<float> spectrum_;

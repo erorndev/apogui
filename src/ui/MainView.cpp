@@ -17,6 +17,8 @@ namespace {
 constexpr float kStackBelowWidth = 720.0f;
 constexpr float kPanelWidth = 300.0f;
 constexpr float kSectionHeaderHeight = 48.0f;
+constexpr float kChartHeaderHeight = 32.0f;
+constexpr float kPreampControlsWidth = 280.0f;
 constexpr float kTableHeaderHeight = 28.0f;
 constexpr float kRowHeight = 32.0f;
 constexpr float kRowInset = 6.0f;
@@ -244,7 +246,7 @@ MainView::MainView(Profile profile, std::wstring message)
   YGNodeStyleSetFlexDirection(chartColumn_, YGFlexDirectionColumn);
 
   chartHeader_ = AddChild(chartColumn_);
-  YGNodeStyleSetHeight(chartHeader_, kSectionHeaderHeight);
+  YGNodeStyleSetHeight(chartHeader_, kChartHeaderHeight);
 
   curve_ = AddChild(chartColumn_);
   YGNodeStyleSetFlexGrow(curve_, 1.0f);
@@ -686,6 +688,8 @@ void MainView::Arrange(float width, float height) {
     YGNodeStyleSetWidthAuto(panel_);
   else
     YGNodeStyleSetWidth(panel_, kPanelWidth);
+  YGNodeStyleSetHeight(panelTitle_, channel_.empty() ? kChartHeaderHeight
+                                                     : kSectionHeaderHeight);
 
   YGNodeStyleSetWidth(root, width);
   YGNodeStyleSetHeight(root, height);
@@ -987,7 +991,7 @@ void MainView::DrawToolbar(ID2D1DeviceContext *ctx, Text &text) {
 
 void MainView::DrawPreampControls(ID2D1DeviceContext *ctx, Text &text,
                                   const D2D1_RECT_F &header) {
-  D2D1_RECT_F row = TopHalf(header);
+  D2D1_RECT_F row = header;
   float centerY = (row.top + row.bottom) * 0.5f;
   float right = header.right + kButtonPadding;
 
@@ -1167,7 +1171,7 @@ void MainView::Draw(ID2D1DeviceContext *ctx, Text &text) {
                     CurveState{selected_, hovered_, &Bands(),
                                reference_ ? &*reference_ : nullptr,
                                spectrum_.empty() ? nullptr : &spectrum_,
-                               rangeDb_});
+                               rangeDb_, showPhase_});
   DrawSeparator(ctx);
   DrawBandList(ctx, text);
   if (!statusText_.empty()) {
@@ -1183,9 +1187,6 @@ void MainView::Draw(ID2D1DeviceContext *ctx, Text &text) {
 
 void MainView::DrawChartHeader(ID2D1DeviceContext *ctx, Text &text) {
   D2D1_RECT_F header = AbsoluteRect(chartHeader_);
-  text.Draw(ctx, L"Frequency response", TopHalf(header),
-            brushes_.Get(ctx, palette_.label), theme::kTitle);
-
   std::wstring summary = message_;
   Color ink = palette_.secondaryLabel;
   std::optional<size_t> focus =
@@ -1193,8 +1194,6 @@ void MainView::DrawChartHeader(ID2D1DeviceContext *ctx, Text &text) {
   if (!summary.empty()) {
     ink = palette_.error;
   } else if (comparing_) {
-    summary = L"Equalizer bypassed while you hold B";
-    ink = palette_.accent;
   } else if (focus && *focus < Bands().size()) {
     summary = DescribeBand(*focus, Bands()[*focus]);
     ink = palette_.label;
@@ -1203,16 +1202,10 @@ void MainView::DrawChartHeader(ID2D1DeviceContext *ctx, Text &text) {
                           L"preamp or turn on Prevent clipping.",
                           peakDb_);
     ink = palette_.error;
-  } else {
-    size_t on = 0;
-    for (const Band &band : Bands())
-      on += band.enabled ? 1 : 0;
-    summary = std::format(L"{} of {} bands on. Hold B to compare with the "
-                          L"equalizer off.",
-                          on, Bands().size());
   }
-  text.Draw(ctx, summary, BottomHalf(header), brushes_.Get(ctx, ink),
-            theme::kCaption);
+  D2D1_RECT_F line = header;
+  line.right = std::max(line.left, header.right - kPreampControlsWidth);
+  text.Draw(ctx, summary, line, brushes_.Get(ctx, ink), theme::kCaption);
   DrawPreampControls(ctx, text, header);
 }
 
@@ -1236,8 +1229,8 @@ void MainView::DrawBandList(ID2D1DeviceContext *ctx, Text &text) {
   ID2D1SolidColorBrush *secondary = brushes_.Get(ctx, palette_.secondaryLabel);
 
   D2D1_RECT_F title = AbsoluteRect(panelTitle_);
-  text.Draw(ctx, L"Bands", TopHalf(title), label, theme::kTitle);
-  D2D1_RECT_F top = TopHalf(title);
+  D2D1_RECT_F top = channel_.empty() ? title : TopHalf(title);
+  text.Draw(ctx, L"Bands", top, label, theme::kTitle);
   float right = title.left + kPanelWidth + kRowInset;
   float centerY = (top.top + top.bottom) * 0.5f;
   D2D1_RECT_F tools =
@@ -1265,9 +1258,6 @@ void MainView::DrawBandList(ID2D1DeviceContext *ctx, Text &text) {
   }
   if (!channel_.empty())
     DrawSectionControls(ctx, text, BottomHalf(title));
-  else
-    text.Draw(ctx, L"Double-click the chart to add a band", BottomHalf(title),
-            secondary, theme::kCaption);
 
   D2D1_RECT_F head = AbsoluteRect(tableHeader_);
   text.Draw(ctx, L"#", Cell(head, kIndexColumn), secondary,

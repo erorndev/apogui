@@ -21,6 +21,7 @@ struct Settings {
   std::optional<Hotkey> power;
   std::vector<Hotkey> presets;
   bool showSpectrum = true;
+  bool showPhase = false;
 
   bool operator==(const Settings &) const = default;
 };

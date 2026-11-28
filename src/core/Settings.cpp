@@ -75,6 +75,15 @@ std::optional<Settings> ParseSettings(std::string_view yaml) {
         return std::nullopt;
       settings.showSpectrum = value == "true";
     }
+    ryml::ConstNodeRef phase = root.find_child("show_phase");
+    if (phase.readable()) {
+      if (!phase.has_val())
+        return std::nullopt;
+      std::string_view value = View(phase.val());
+      if (value != "true" && value != "false")
+        return std::nullopt;
+      settings.showPhase = value == "true";
+    }
     ryml::ConstNodeRef presets = root.find_child("preset_hotkeys");
     if (presets.readable()) {
       if (!presets.is_seq())
@@ -100,6 +109,8 @@ std::string SerializeSettings(const Settings &settings) {
     WriteHotkey(tree, root["power_hotkey"], *settings.power);
   if (!settings.showSpectrum)
     root["show_spectrum"].set_val("false");
+  if (settings.showPhase)
+    root["show_phase"].set_val("true");
   ryml::NodeRef presets = root["preset_hotkeys"];
   presets.set_seq();
   for (const Hotkey &hotkey : settings.presets)

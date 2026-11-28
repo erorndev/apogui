@@ -1258,6 +1258,7 @@ enum MoreCommand : UINT {
   kMoreStartup = 1,
   kMorePowerHotkey,
   kMoreSpectrum,
+  kMorePhase,
   kMoreExit,
 };
 
@@ -1271,6 +1272,8 @@ void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   AppendMenuW(menu, MF_STRING, kMorePowerHotkey, power.c_str());
   AppendMenuW(menu, MF_STRING | (g_settings.showSpectrum ? MF_CHECKED : 0),
               kMoreSpectrum, L"Show live spectrum");
+  AppendMenuW(menu, MF_STRING | (g_settings.showPhase ? MF_CHECKED : 0),
+              kMorePhase, L"Show phase response");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, kMoreExit, L"Exit ApoGUI");
 
@@ -1288,6 +1291,12 @@ void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
     g_settings.showSpectrum = !g_settings.showSpectrum;
     apo::SaveSettings(SettingsPath(), g_settings);
     UpdateSpectrum(hwnd);
+    break;
+  case kMorePhase:
+    g_settings.showPhase = !g_settings.showPhase;
+    apo::SaveSettings(SettingsPath(), g_settings);
+    g_view->SetShowPhase(g_settings.showPhase);
+    InvalidateRect(hwnd, nullptr, FALSE);
     break;
   case kMoreExit:
     g_quitting = true;
@@ -1608,6 +1617,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     g_taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     AddTray(hwnd);
     g_settings = apo::LoadSettings(SettingsPath());
+    g_view->SetShowPhase(g_settings.showPhase);
     RegisterHotkeys(hwnd);
     if (!g_presetArg.empty() && !g_profilePath.empty()) {
       ApplyPreset(hwnd, g_presetArg);

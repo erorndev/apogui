@@ -170,6 +170,37 @@ void DrawReference(ID2D1DeviceContext *ctx, Brushes &brushes,
   }
 }
 
+void DrawPhase(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
+               const Palette &palette, const ApoConfig &config,
+               const CurvePlot &plot) {
+  ID2D1SolidColorBrush *ink =
+      brushes.Get(ctx, {palette.secondaryLabel.rgb, 0.8f});
+  auto y = [&](double degrees) {
+    float t = static_cast<float>((180.0 - degrees) / 360.0);
+    return plot.area.top + t * (plot.area.bottom - plot.area.top);
+  };
+  D2D1_POINT_2F previous{};
+  double previousDeg = 0.0;
+  bool first = true;
+  for (float x = plot.area.left; x <= plot.area.right; x += 2.0f) {
+    double deg = PhaseDegrees(config, plot.HzAt(x), kSampleRate);
+    D2D1_POINT_2F point = D2D1::Point2F(x, y(deg));
+    if (!first && std::abs(deg - previousDeg) < 180.0)
+      ctx->DrawLine(previous, point, ink, 1.0f);
+    previous = point;
+    previousDeg = deg;
+    first = false;
+  }
+  for (double deg : {90.0, -90.0}) {
+    float labelY = y(deg);
+    D2D1_RECT_F label =
+        D2D1::RectF(plot.area.right - 48.0f, labelY - 9.0f,
+                    plot.area.right - 4.0f, labelY + 9.0f);
+    text.Draw(ctx, std::format(L"{:+.0f}°", deg), label, ink,
+              theme::kCaptionRight);
+  }
+}
+
 void DrawMarkers(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
                  const Palette &palette, const ApoConfig &config,
                  const CurvePlot &plot, const CurveState &state) {
@@ -292,6 +323,8 @@ void DrawResponseCurve(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
     DrawSpectrum(ctx, brushes, palette, *state.spectrum, plot);
   if (state.reference)
     DrawReference(ctx, brushes, palette, *state.reference, plot);
+  if (state.showPhase)
+    DrawPhase(ctx, text, brushes, palette, config, plot);
   DrawCurve(ctx, brushes, palette, config, plot);
   ctx->PopAxisAlignedClip();
   DrawMarkers(ctx, text, brushes, palette, config, plot, state);

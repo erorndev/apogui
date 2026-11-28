@@ -34,6 +34,7 @@ struct CurveState {
   const ApoConfig *reference = nullptr;
   const std::vector<float> *spectrum = nullptr;
   double rangeDb = 15.0;
+  bool showPhase = false;
 };
 
 double FitRangeDb(const ApoConfig &config, const ApoConfig *reference);

@@ -71,4 +71,14 @@ double MagnitudeDb(const Biquad &biquad, double frequencyHz,
   return 20.0 * std::log10(std::abs(num / den));
 }
 
+double PhaseRadians(const Biquad &biquad, double frequencyHz,
+                    double sampleRate) {
+  const double w = 2.0 * std::numbers::pi * frequencyHz / sampleRate;
+  const std::complex<double> z1 = std::polar(1.0, -w);
+  const std::complex<double> z2 = z1 * z1;
+  const std::complex<double> num = biquad.b0 + biquad.b1 * z1 + biquad.b2 * z2;
+  const std::complex<double> den = 1.0 + biquad.a1 * z1 + biquad.a2 * z2;
+  return std::arg(num / den);
+}
+
 }

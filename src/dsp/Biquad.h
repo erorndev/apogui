@@ -14,5 +14,7 @@ struct Biquad {
 
 Biquad MakeBiquad(const Band &band, double sampleRate);
 double MagnitudeDb(const Biquad &biquad, double frequencyHz, double sampleRate);
+double PhaseRadians(const Biquad &biquad, double frequencyHz,
+                    double sampleRate);
 
 }
