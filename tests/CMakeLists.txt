@@ -1,5 +1,6 @@
 add_executable(apo_core_tests
   ApoConfigTests.cpp
+  AutoEqTests.cpp
   BandTests.cpp
   BiquadTests.cpp
   ConfigFileTests.cpp

@@ -28,6 +28,8 @@ add_library(apo_core
   src/core/ApoConfig.h
   src/core/ApoInstall.cpp
   src/core/ApoInstall.h
+  src/core/AutoEq.cpp
+  src/core/AutoEq.h
   src/core/AudioDevices.cpp
   src/core/AudioDevices.h
   src/core/Band.cpp

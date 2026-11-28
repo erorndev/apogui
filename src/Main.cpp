@@ -1,5 +1,6 @@
 #include "core/ApoInstall.h"
 #include "core/AudioDevices.h"
+#include "core/AutoEq.h"
 #include "core/ConfigFile.h"
 #include "core/DeviceProfiles.h"
 #include "core/PeaceImport.h"
@@ -292,6 +293,198 @@ void AfterInput(HWND hwnd, bool redraw) {
   g_tray.Update(TrayTip());
 }
 
+void ShowError(HWND hwnd, const std::wstring &message) {
+  MessageBoxW(hwnd, message.c_str(), L"ApoGUI", MB_OK | MB_ICONWARNING);
+}
+
+struct HeadphonePicker {
+  HWND window = nullptr, target = nullptr, search = nullptr, list = nullptr;
+  std::vector<std::filesystem::path> files;
+  std::vector<apo::HeadphoneEq> eqs;
+  std::vector<std::wstring> labels;
+  HWND owner = nullptr;
+  bool done = false;
+};
+
+HeadphonePicker *g_picker = nullptr;
+constexpr int kPickerTarget = 10, kPickerSearch = 11, kPickerList = 12;
+
+std::wstring Lower(std::wstring s) {
+  CharLowerBuffW(s.data(), static_cast<DWORD>(s.size()));
+  return s;
+}
+
+void FillPickerList(HeadphonePicker &p) {
+  wchar_t buffer[256]{};
+  GetWindowTextW(p.search, buffer, 256);
+  std::wstring query = Lower(buffer);
+  SendMessageW(p.list, WM_SETREDRAW, FALSE, 0);
+  SendMessageW(p.list, LB_RESETCONTENT, 0, 0);
+  for (size_t i = 0; i < p.labels.size(); ++i) {
+    if (!query.empty() && Lower(p.labels[i]).find(query) == std::wstring::npos)
+      continue;
+    LRESULT row = SendMessageW(p.list, LB_ADDSTRING, 0,
+                               reinterpret_cast<LPARAM>(p.labels[i].c_str()));
+    SendMessageW(p.list, LB_SETITEMDATA, row, static_cast<LPARAM>(i));
+  }
+  SendMessageW(p.list, LB_SETCURSEL, 0, 0);
+  SendMessageW(p.list, WM_SETREDRAW, TRUE, 0);
+  InvalidateRect(p.list, nullptr, TRUE);
+}
+
+void LoadPickerTarget(HeadphonePicker &p) {
+  LRESULT index = SendMessageW(p.target, CB_GETCURSEL, 0, 0);
+  if (index < 0 || static_cast<size_t>(index) >= p.files.size())
+    return;
+  HCURSOR old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+  p.eqs = apo::LoadAutoEq(p.files[index]);
+  std::ranges::sort(p.eqs, {}, &apo::HeadphoneEq::name);
+  p.labels.clear();
+  for (const apo::HeadphoneEq &eq : p.eqs)
+    p.labels.push_back(Widen(eq.name) + L"  (" + Widen(eq.source) + L", " +
+                       Widen(eq.category) + L")");
+  SetCursor(old);
+  FillPickerList(p);
+}
+
+void ApplyPickerSelection(HeadphonePicker &p) {
+  LRESULT row = SendMessageW(p.list, LB_GETCURSEL, 0, 0);
+  if (row == LB_ERR)
+    return;
+  size_t index =
+      static_cast<size_t>(SendMessageW(p.list, LB_GETITEMDATA, row, 0));
+  if (index >= p.eqs.size())
+    return;
+  const apo::HeadphoneEq &eq = p.eqs[index];
+  apo::Profile profile;
+  profile.preampDb = eq.preampDb;
+  profile.bands = eq.bands;
+  g_view->ImportProfile(std::move(profile));
+  g_view->SetMessage(L"Applied the " + Widen(eq.name) + L" correction.");
+  AfterInput(p.owner, true);
+  p.done = true;
+}
+
+LRESULT CALLBACK PickerProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  HeadphonePicker *p = g_picker;
+  switch (msg) {
+  case WM_COMMAND:
+    if (!p)
+      break;
+    if (LOWORD(wp) == kPickerSearch && HIWORD(wp) == EN_CHANGE)
+      FillPickerList(*p);
+    else if (LOWORD(wp) == kPickerTarget && HIWORD(wp) == CBN_SELCHANGE)
+      LoadPickerTarget(*p);
+    else if ((LOWORD(wp) == kPickerList && HIWORD(wp) == LBN_DBLCLK) ||
+             LOWORD(wp) == IDOK)
+      ApplyPickerSelection(*p);
+    else if (LOWORD(wp) == IDCANCEL)
+      p->done = true;
+    return 0;
+  case WM_CLOSE:
+    if (p)
+      p->done = true;
+    return 0;
+  }
+  return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void ShowHeadphonePicker(HWND owner) {
+  HeadphonePicker p;
+  p.owner = owner;
+  p.files = apo::FindAutoEqFiles(ConfigDir());
+  if (p.files.empty()) {
+    ShowError(owner, L"No headphone data was found in the Equalizer APO "
+                     L"config folder. It comes with Peace's AutoEQ files "
+                     L"(AutoEQCompressed*.txt).");
+    return;
+  }
+
+  HINSTANCE instance = GetModuleHandleW(nullptr);
+  WNDCLASSW wc{};
+  wc.lpfnWndProc = PickerProc;
+  wc.hInstance = instance;
+  wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+  wc.lpszClassName = L"ApoGUI.Headphones";
+  RegisterClassW(&wc);
+
+  float scale = GetDpiForWindow(owner) / 96.0f;
+  auto px = [&](int dips) { return static_cast<int>(dips * scale); };
+  RECT ownerRect{};
+  GetWindowRect(owner, &ownerRect);
+  RECT frame{0, 0, px(460), px(480)};
+  AdjustWindowRectExForDpi(&frame, WS_CAPTION | WS_SYSMENU, FALSE,
+                           WS_EX_DLGMODALFRAME, GetDpiForWindow(owner));
+  int width = frame.right - frame.left, height = frame.bottom - frame.top;
+  p.window = CreateWindowExW(
+      WS_EX_DLGMODALFRAME, wc.lpszClassName, L"Find my headphones",
+      WS_CAPTION | WS_SYSMENU,
+      (ownerRect.left + ownerRect.right - width) / 2,
+      (ownerRect.top + ownerRect.bottom - height) / 2, width, height, owner,
+      nullptr, instance, nullptr);
+  if (!p.window)
+    return;
+
+  NONCLIENTMETRICSW metrics{sizeof(metrics)};
+  SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics),
+                             &metrics, 0, GetDpiForWindow(owner));
+  HFONT font = CreateFontIndirectW(&metrics.lfMessageFont);
+  auto control = [&](const wchar_t *cls, const wchar_t *text, DWORD style,
+                     int id, int x, int y, int w, int h, DWORD ex = 0) {
+    HWND child = CreateWindowExW(
+        ex, cls, text, WS_CHILD | WS_VISIBLE | style, px(x), px(y), px(w),
+        px(h), p.window,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance, nullptr);
+    SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+    return child;
+  };
+  control(L"STATIC", L"Tuning target", 0, -1, 16, 18, 100, 20);
+  p.target = control(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL,
+                     kPickerTarget, 120, 14, 324, 200);
+  control(L"STATIC", L"Search", 0, -1, 16, 52, 100, 20);
+  p.search = control(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, kPickerSearch,
+                     120, 48, 324, 26, WS_EX_CLIENTEDGE);
+  p.list = control(L"LISTBOX", L"",
+                   LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP,
+                   kPickerList, 16, 86, 428, 334, WS_EX_CLIENTEDGE);
+  control(L"BUTTON", L"Apply", BS_DEFPUSHBUTTON | WS_TABSTOP, IDOK, 256, 436,
+          90, 30);
+  control(L"BUTTON", L"Cancel", WS_TABSTOP, IDCANCEL, 354, 436, 90, 30);
+
+  for (const auto &file : p.files)
+    SendMessageW(p.target, CB_ADDSTRING, 0,
+                 reinterpret_cast<LPARAM>(
+                     Widen(apo::AutoEqTargetName(file)).c_str()));
+  SendMessageW(p.target, CB_SETCURSEL, 0, 0);
+
+  g_picker = &p;
+  EnableWindow(owner, FALSE);
+  ShowWindow(p.window, SW_SHOW);
+  LoadPickerTarget(p);
+  SetFocus(p.search);
+
+  MSG msg;
+  while (!p.done && GetMessageW(&msg, nullptr, 0, 0)) {
+    if (msg.message == WM_KEYDOWN && msg.hwnd == p.search &&
+        (msg.wParam == VK_DOWN || msg.wParam == VK_UP)) {
+      SendMessageW(p.list, msg.message, msg.wParam, msg.lParam);
+      continue;
+    }
+    if (IsDialogMessageW(p.window, &msg))
+      continue;
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+  }
+  if (msg.message == WM_QUIT)
+    PostQuitMessage(static_cast<int>(msg.wParam));
+  g_picker = nullptr;
+  EnableWindow(owner, TRUE);
+  DestroyWindow(p.window);
+  DeleteObject(font);
+  SetForegroundWindow(owner);
+}
+
 float ToDips(int pixels) {
   return pixels * 96.0f / g_renderer.Dpi();
 }
@@ -367,10 +560,6 @@ std::filesystem::path PresetFolder() {
 void RefreshPresets() {
   if (!g_profilePath.empty())
     g_view->SetPresetNames(apo::ListPresets(PresetFolder()));
-}
-
-void ShowError(HWND hwnd, const std::wstring &message) {
-  MessageBoxW(hwnd, message.c_str(), L"ApoGUI", MB_OK | MB_ICONWARNING);
 }
 
 void CheckConfig(HWND hwnd) {
@@ -452,6 +641,7 @@ enum PresetCommand : UINT {
   kImport,
   kExport,
   kImportPeace,
+  kHeadphones,
   kPresetHotkey,
   kPresetShortcut,
   kFirstPreset = 1000,
@@ -848,6 +1038,9 @@ void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   AppendMenuW(menu, MF_STRING | (hasCurrent ? 0 : MF_GRAYED), kDelete,
               L"Delete");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING | (storage ? 0 : MF_GRAYED), kHeadphones,
+              L"Find my headphones...");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, kImport, L"Import from file...");
   AppendMenuW(menu, MF_STRING, kExport, L"Export to file...");
   AppendMenuW(menu, MF_STRING | (storage ? 0 : MF_GRAYED), kImportPeace,
@@ -892,6 +1085,9 @@ void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
     break;
   case kImportPeace:
     ImportPeacePresets(hwnd);
+    break;
+  case kHeadphones:
+    ShowHeadphonePicker(hwnd);
     break;
   case kPresetHotkey:
     g_captureTarget = ToUtf8(current);
