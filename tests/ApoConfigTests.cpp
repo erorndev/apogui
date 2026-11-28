@@ -50,7 +50,6 @@ TEST_CASE("Unmodeled lines are kept verbatim and in order") {
   REQUIRE(std::get<std::string>(config.entries[0]) == "# my headphones");
   REQUIRE(std::get<std::string>(config.entries[1]) == "Device: Speakers");
   REQUIRE(std::get<std::string>(config.entries[2]) == "Channel: L");
-  // Unsupported type and a PK missing its Gain both fall back to raw text.
   REQUIRE(std::get<std::string>(config.entries[3]) == "Filter: ON BP Fc 1000 Hz Q 2");
   REQUIRE(std::get<std::string>(config.entries[4]) == "Filter: ON PK Fc 1000 Hz Q 2");
 }

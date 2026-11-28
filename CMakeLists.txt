@@ -9,7 +9,6 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Vendored libraries (git submodules under vendor/). Options set before add_subdirectory.
 set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
 add_subdirectory(vendor/json)
 
@@ -21,9 +20,6 @@ add_subdirectory(vendor/kissfft)
 set(YOGA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(vendor/yoga/yoga)
 
-
-# Pure logic: EQ model, Equalizer APO config I/O, presets, FFT analysis.
-# No Win32 or D2D includes here, so it stays testable headless.
 add_library(apo_core
   src/core/ApoConfig.cpp
   src/core/ApoConfig.h
@@ -33,7 +29,6 @@ add_library(apo_core
 target_include_directories(apo_core PUBLIC src)
 target_link_libraries(apo_core PUBLIC nlohmann_json::nlohmann_json kissfft::kissfft)
 
-# Windows app: window, D3D11 swap chain, D2D target, Yoga layout, DirectWrite text.
 add_executable(ApoGUI WIN32
   src/Main.cpp
 )

@@ -77,7 +77,6 @@ std::string_view CodeFor(Band::Type type) {
   return "PK";
 }
 
-// "Preamp: -6.2 dB"
 std::optional<Preamp> ParsePreamp(std::string_view line) {
   constexpr std::string_view kKey = "Preamp:";
   if (!StartsWithI(line, kKey))
@@ -91,7 +90,6 @@ std::optional<Preamp> ParsePreamp(std::string_view line) {
   return Preamp{*gain};
 }
 
-// "Filter 1: ON PK Fc 1000 Hz Gain 3 dB Q 1.41" (the number is optional).
 std::optional<Band> ParseFilter(std::string_view line) {
   constexpr std::string_view kKey = "Filter";
   if (!StartsWithI(line, kKey))
@@ -163,7 +161,7 @@ std::optional<Band> ParseFilter(std::string_view line) {
   return band;
 }
 
-} // namespace
+}
 
 ApoConfig ParseConfig(std::string_view text) {
   ApoConfig config;
@@ -210,4 +208,4 @@ std::string SerializeConfig(const ApoConfig &config) {
   return out;
 }
 
-} // namespace apo
+}

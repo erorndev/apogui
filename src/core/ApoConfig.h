@@ -15,9 +15,6 @@ struct Preamp {
   bool operator==(const Preamp &) const = default;
 };
 
-// One line of config.txt. Lines we don't model (Device:, Channel:, Include:,
-// comments, unsupported filter types) are kept verbatim as std::string so
-// saving never drops or reorders them.
 using ConfigEntry = std::variant<Preamp, Band, std::string>;
 
 struct ApoConfig {
@@ -29,4 +26,4 @@ struct ApoConfig {
 ApoConfig ParseConfig(std::string_view text);
 std::string SerializeConfig(const ApoConfig &config);
 
-} // namespace apo
+}

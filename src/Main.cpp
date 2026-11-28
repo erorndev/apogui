@@ -16,7 +16,6 @@ ComPtr<ID2D1Factory1> g_d2dFactory;
 ComPtr<ID2D1Device> g_d2dDevice;
 ComPtr<ID2D1DeviceContext> g_d2dContext;
 
-// Wraps the swap chain back buffer as the Direct2D render target.
 void CreateTargetBitmap() {
   ComPtr<IDXGISurface> surface;
   g_swapChain->GetBuffer(0, IID_PPV_ARGS(&surface));
@@ -31,7 +30,6 @@ void CreateTargetBitmap() {
 }
 
 void CreateDevices() {
-  // BGRA support is required for Direct2D to share the D3D11 device.
   UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
   D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, nullptr, 0,
                     D3D11_SDK_VERSION, &g_device, nullptr, &g_context);
@@ -100,7 +98,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProc(hwnd, msg, wp, lp);
 }
 
-}  // namespace
+}
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
   WNDCLASSW wc = {};
