@@ -20,14 +20,14 @@ void Text::Draw(ID2D1DeviceContext *ctx, std::wstring_view text,
 
 IDWriteTextFormat *Text::Format(const TextStyle &style) {
   auto key = std::make_tuple(style.size, static_cast<int>(style.weight),
-                             static_cast<int>(style.align));
+                             static_cast<int>(style.align), style.icon);
   auto it = formats_.find(key);
   if (it != formats_.end())
     return it->second.Get();
 
   Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
   if (FAILED(factory_->CreateTextFormat(
-          L"Segoe UI", nullptr, style.weight, DWRITE_FONT_STYLE_NORMAL,
+          style.icon ? L"Segoe Fluent Icons" : L"Segoe UI", nullptr, style.weight, DWRITE_FONT_STYLE_NORMAL,
           DWRITE_FONT_STRETCH_NORMAL, style.size, L"en-us", &format)))
     return nullptr;
 

@@ -14,6 +14,7 @@ struct TextStyle {
   float size = 13.0f;
   DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
   DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING;
+  bool icon = false;
 };
 
 class Text {
@@ -27,7 +28,7 @@ private:
   IDWriteTextFormat *Format(const TextStyle &style);
 
   Microsoft::WRL::ComPtr<IDWriteFactory> factory_;
-  std::map<std::tuple<float, int, int>,
+  std::map<std::tuple<float, int, int, bool>,
            Microsoft::WRL::ComPtr<IDWriteTextFormat>>
       formats_;
 };

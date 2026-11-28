@@ -68,6 +68,14 @@ inline constexpr TextStyle kCaptionRight{12.0f, DWRITE_FONT_WEIGHT_NORMAL,
                                          DWRITE_TEXT_ALIGNMENT_TRAILING};
 inline constexpr TextStyle kCaptionCenter{12.0f, DWRITE_FONT_WEIGHT_NORMAL,
                                           DWRITE_TEXT_ALIGNMENT_CENTER};
+inline constexpr float kTitleBarHeight = 32.0f;
+inline constexpr float kCaptionButtonWidth = 46.0f;
+inline constexpr float kCaptionHoverAlpha = 0.08f;
+inline constexpr float kCaptionPressedAlpha = 0.05f;
+inline constexpr Color kCloseHover{0xC42B1C};
+inline constexpr Color kCloseGlyph{0xFFFFFF};
+inline constexpr TextStyle kCaptionGlyph{10.0f, DWRITE_FONT_WEIGHT_NORMAL,
+                                         DWRITE_TEXT_ALIGNMENT_CENTER, true};
 inline constexpr TextStyle kBadge{11.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
                                   DWRITE_TEXT_ALIGNMENT_CENTER};
 

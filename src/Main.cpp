@@ -6,6 +6,7 @@
 #include "ui/MainView.h"
 #include "ui/Renderer.h"
 #include "ui/Text.h"
+#include "ui/TitleBar.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -80,6 +81,8 @@ std::unique_ptr<apo::MainView> CreateView(HWND hwnd) {
 apo::Renderer g_renderer;
 apo::Text g_text;
 std::unique_ptr<apo::MainView> g_view;
+apo::TitleBar g_titleBar;
+apo::Palette g_palette;
 
 void SaveNow() {
   if (g_profilePath.empty())
@@ -104,19 +107,82 @@ float ToDips(int pixels) {
   return pixels * 96.0f / g_renderer.Dpi();
 }
 
-void ApplyAppearance(HWND hwnd) {
-  apo::Palette palette = apo::SystemPalette();
-  g_view->SetPalette(palette);
-  apo::ApplyWindowAppearance(hwnd, palette);
+float ViewY(int pixels) {
+  return ToDips(pixels) - apo::theme::kTitleBarHeight;
 }
 
-void Draw() {
+void ApplyAppearance(HWND hwnd) {
+  g_palette = apo::SystemPalette();
+  g_view->SetPalette(g_palette);
+  apo::ApplyWindowAppearance(hwnd, g_palette);
+}
+
+int ResizeBorder(HWND hwnd) {
+  UINT dpi = GetDpiForWindow(hwnd);
+  return GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) +
+         GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+}
+
+float ClientWidthDips(HWND hwnd) {
+  RECT r;
+  GetClientRect(hwnd, &r);
+  return ToDips(r.right - r.left);
+}
+
+apo::CaptionButton CaptionAt(HWND hwnd, LPARAM lp) {
+  POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+  ScreenToClient(hwnd, &p);
+  return g_titleBar.ButtonAt(ToDips(p.x), ToDips(p.y), ClientWidthDips(hwnd));
+}
+
+LRESULT HitTest(HWND hwnd, LPARAM lp) {
+  POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+  ScreenToClient(hwnd, &p);
+  if (!IsZoomed(hwnd) && p.y >= 0 && p.y < ResizeBorder(hwnd))
+    return HTTOP;
+  if (ToDips(p.y) >= apo::theme::kTitleBarHeight)
+    return HTCLIENT;
+  switch (g_titleBar.ButtonAt(ToDips(p.x), ToDips(p.y),
+                              ClientWidthDips(hwnd))) {
+  case apo::CaptionButton::Minimize:
+    return HTMINBUTTON;
+  case apo::CaptionButton::Maximize:
+    return HTMAXBUTTON;
+  case apo::CaptionButton::Close:
+    return HTCLOSE;
+  default:
+    return HTCAPTION;
+  }
+}
+
+void PressCaption(HWND hwnd, apo::CaptionButton button) {
+  switch (button) {
+  case apo::CaptionButton::Minimize:
+    ShowWindow(hwnd, SW_MINIMIZE);
+    break;
+  case apo::CaptionButton::Maximize:
+    ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+    break;
+  case apo::CaptionButton::Close:
+    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    break;
+  default:
+    break;
+  }
+}
+
+void Draw(HWND hwnd) {
   ID2D1DeviceContext *ctx = g_renderer.Context();
   D2D1_SIZE_F size = ctx->GetSize();
-  g_view->Arrange(size.width, size.height);
+  float top = apo::theme::kTitleBarHeight;
+  g_view->Arrange(size.width, size.height - top);
 
   g_renderer.BeginFrame();
+  ctx->SetTransform(D2D1::Matrix3x2F::Translation(0.0f, top));
   g_view->Draw(ctx, g_text);
+  ctx->SetTransform(D2D1::Matrix3x2F::Identity());
+  g_titleBar.Draw(ctx, g_text, g_palette, size.width, IsZoomed(hwnd),
+                  GetActiveWindow() == hwnd);
   g_renderer.EndFrame();
 }
 
@@ -127,7 +193,60 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return -1;
     g_view = CreateView(hwnd);
     ApplyAppearance(hwnd);
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
     return 0;
+  case WM_NCCALCSIZE: {
+    if (!wp)
+      break;
+    auto *params = reinterpret_cast<NCCALCSIZE_PARAMS *>(lp);
+    LONG top = params->rgrc[0].top;
+    DefWindowProc(hwnd, msg, wp, lp);
+    params->rgrc[0].top = top + (IsZoomed(hwnd) ? ResizeBorder(hwnd) : 0);
+    return 0;
+  }
+  case WM_NCHITTEST: {
+    LRESULT hit = DefWindowProc(hwnd, msg, wp, lp);
+    if (hit != HTCLIENT)
+      return hit;
+    return HitTest(hwnd, lp);
+  }
+  case WM_NCMOUSEMOVE: {
+    if (g_titleBar.SetHovered(CaptionAt(hwnd, lp))) {
+      TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE | TME_NONCLIENT, hwnd};
+      TrackMouseEvent(&track);
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    break;
+  }
+  case WM_NCMOUSELEAVE:
+    if (g_titleBar.SetHovered(apo::CaptionButton::None) |
+        g_titleBar.SetPressed(apo::CaptionButton::None))
+      InvalidateRect(hwnd, nullptr, FALSE);
+    return 0;
+  case WM_NCLBUTTONDOWN:
+  case WM_NCLBUTTONDBLCLK: {
+    apo::CaptionButton button = CaptionAt(hwnd, lp);
+    if (button == apo::CaptionButton::None)
+      break;
+    g_titleBar.SetPressed(button);
+    InvalidateRect(hwnd, nullptr, FALSE);
+    return 0;
+  }
+  case WM_NCLBUTTONUP: {
+    apo::CaptionButton button = CaptionAt(hwnd, lp);
+    apo::CaptionButton pressed = g_titleBar.Pressed();
+    g_titleBar.SetPressed(apo::CaptionButton::None);
+    if (pressed == apo::CaptionButton::None)
+      break;
+    InvalidateRect(hwnd, nullptr, FALSE);
+    if (button == pressed)
+      PressCaption(hwnd, button);
+    return 0;
+  }
+  case WM_ACTIVATE:
+    InvalidateRect(hwnd, nullptr, FALSE);
+    break;
   case WM_SETTINGCHANGE:
     if (lp && wcscmp(reinterpret_cast<LPCWSTR>(lp), L"ImmersiveColorSet") == 0) {
       ApplyAppearance(hwnd);
@@ -148,14 +267,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   case WM_SIZE:
     g_renderer.Resize(LOWORD(lp), HIWORD(lp));
     return 0;
-  case WM_MOUSEMOVE:
+  case WM_MOUSEMOVE: {
+    bool cleared = g_titleBar.SetHovered(apo::CaptionButton::None);
     AfterInput(hwnd, g_view->OnMouseMove(ToDips(GET_X_LPARAM(lp)),
-                                         ToDips(GET_Y_LPARAM(lp))));
+                                         ViewY(GET_Y_LPARAM(lp))) ||
+                         cleared);
     return 0;
+  }
   case WM_LBUTTONDOWN:
     SetFocus(hwnd);
     AfterInput(hwnd, g_view->OnMouseDown(ToDips(GET_X_LPARAM(lp)),
-                                         ToDips(GET_Y_LPARAM(lp))));
+                                         ViewY(GET_Y_LPARAM(lp))));
     if (g_view->Dragging())
       SetCapture(hwnd);
     return 0;
@@ -171,7 +293,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
     ScreenToClient(hwnd, &p);
     float notches = GET_WHEEL_DELTA_WPARAM(wp) / static_cast<float>(WHEEL_DELTA);
-    AfterInput(hwnd, g_view->OnWheel(ToDips(p.x), ToDips(p.y), notches));
+    AfterInput(hwnd, g_view->OnWheel(ToDips(p.x), ViewY(p.y), notches));
     return 0;
   }
   case WM_KEYDOWN:
@@ -183,7 +305,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   case WM_LBUTTONDBLCLK:
     AfterInput(hwnd, g_view->OnDoubleClick(ToDips(GET_X_LPARAM(lp)),
-                                           ToDips(GET_Y_LPARAM(lp))));
+                                           ViewY(GET_Y_LPARAM(lp))));
     return 0;
   case WM_TIMER:
     if (wp == kSaveTimer) {
@@ -206,7 +328,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   }
   case WM_PAINT:
     ValidateRect(hwnd, nullptr);
-    Draw();
+    Draw(hwnd);
     return 0;
   case WM_DESTROY:
     PostQuitMessage(0);
