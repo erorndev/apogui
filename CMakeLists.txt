@@ -1,0 +1,50 @@
+cmake_minimum_required(VERSION 3.24)
+project(ApoGUI LANGUAGES CXX)
+
+if(NOT WIN32)
+  message(FATAL_ERROR "ApoGUI targets Windows only (Direct2D, DirectWrite, D3D11).")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Vendored libraries (git submodules under vendor/). Options set before add_subdirectory.
+set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
+add_subdirectory(vendor/json)
+
+set(KISSFFT_TEST OFF CACHE BOOL "" FORCE)
+set(KISSFFT_TOOLS OFF CACHE BOOL "" FORCE)
+set(KISSFFT_STATIC ON CACHE BOOL "" FORCE)
+add_subdirectory(vendor/kissfft)
+
+set(YOGA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+add_subdirectory(vendor/yoga/yoga)
+
+
+# Pure logic: EQ model, Equalizer APO config I/O, presets, FFT analysis.
+# No Win32 or D2D includes here, so it stays testable headless.
+add_library(apo_core
+  src/core/Band.cpp
+  src/core/Band.h
+)
+target_include_directories(apo_core PUBLIC src)
+target_link_libraries(apo_core PUBLIC nlohmann_json::nlohmann_json kissfft::kissfft)
+
+# Windows app: window, D3D11 swap chain, D2D target, Yoga layout, DirectWrite text.
+add_executable(ApoGUI WIN32
+  src/Main.cpp
+)
+target_link_libraries(ApoGUI PRIVATE
+  apo_core
+  yogacore
+  d3d11 dxgi d2d1 dwrite
+)
+target_compile_definitions(ApoGUI PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+
+set(CATCH_INSTALL_DOCS OFF CACHE BOOL "" FORCE)
+set(CATCH_INSTALL_EXTRAS OFF CACHE BOOL "" FORCE)
+add_subdirectory(vendor/Catch2)
+
+enable_testing()
+add_subdirectory(tests)

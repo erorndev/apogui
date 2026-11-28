@@ -1,0 +1,12 @@
+[submodule "vendor/json"]
+	path = vendor/json
+	url = https://github.com/nlohmann/json.git
+[submodule "vendor/kissfft"]
+	path = vendor/kissfft
+	url = https://github.com/mborgerding/kissfft.git
+[submodule "vendor/Catch2"]
+	path = vendor/Catch2
+	url = https://github.com/catchorg/Catch2.git
+[submodule "vendor/yoga"]
+	path = vendor/yoga
+	url = https://github.com/facebook/yoga.git

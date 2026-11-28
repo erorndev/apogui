@@ -1,0 +1,9 @@
+add_executable(apo_core_tests
+  BandTests.cpp
+)
+target_link_libraries(apo_core_tests PRIVATE apo_core Catch2::Catch2WithMain)
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/Catch2/extras")
+include(CTest)
+include(Catch)
+catch_discover_tests(apo_core_tests)
