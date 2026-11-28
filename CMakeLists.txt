@@ -40,6 +40,8 @@ add_library(apo_core
   src/core/ConfigFile.h
   src/core/DeviceProfiles.cpp
   src/core/DeviceProfiles.h
+  src/core/Http.cpp
+  src/core/Http.h
   src/core/FirstRun.cpp
   src/core/FirstRun.h
   src/core/Profile.cpp
@@ -64,7 +66,7 @@ add_library(apo_core
   src/dsp/Spectrum.h
 )
 target_include_directories(apo_core PUBLIC src)
-target_link_libraries(apo_core PUBLIC ryml::ryml kissfft::kissfft ole32 propsys)
+target_link_libraries(apo_core PUBLIC ryml::ryml kissfft::kissfft ole32 propsys winhttp)
 target_compile_definitions(apo_core PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 
 add_executable(ApoGUI WIN32

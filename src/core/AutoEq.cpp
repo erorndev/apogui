@@ -102,6 +102,44 @@ std::vector<HeadphoneEq> ParseAutoEq(std::string_view text) {
   return result;
 }
 
+std::vector<OnlineHeadphone> ParseAutoEqIndex(std::string_view text) {
+  std::vector<OnlineHeadphone> result;
+  while (!text.empty()) {
+    size_t end = text.find('\n');
+    std::string_view line = TrimLine(
+        text.substr(0, end == std::string_view::npos ? text.size() : end));
+    text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
+    if (!line.starts_with("- ["))
+      continue;
+    size_t nameEnd = line.find("](./");
+    if (nameEnd == std::string_view::npos)
+      continue;
+    size_t pathStart = nameEnd + 4;
+    size_t pathEnd = line.find(") by ", pathStart);
+    if (pathEnd == std::string_view::npos)
+      continue;
+    OnlineHeadphone headphone;
+    headphone.name = std::string(line.substr(3, nameEnd - 3));
+    headphone.path = std::string(line.substr(pathStart, pathEnd - pathStart));
+    std::string_view by = line.substr(pathEnd + 5);
+    size_t on = by.find(" on ");
+    headphone.source = std::string(by.substr(0, on));
+    if (on != std::string_view::npos)
+      headphone.rig = std::string(by.substr(on + 4));
+    result.push_back(std::move(headphone));
+  }
+  return result;
+}
+
+std::string ParametricEqUrl(const OnlineHeadphone &headphone) {
+  std::string_view path = headphone.path;
+  size_t slash = path.rfind('/');
+  std::string_view leaf =
+      slash == std::string_view::npos ? path : path.substr(slash + 1);
+  return std::string(kAutoEqResultsUrl) + std::string(path) + "/" +
+         std::string(leaf) + "%20ParametricEQ.txt";
+}
+
 std::vector<std::filesystem::path> FindAutoEqFiles(
     const std::filesystem::path &dir) {
   std::vector<std::filesystem::path> files;

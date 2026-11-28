@@ -25,6 +25,25 @@ TEST_CASE("AutoEQ compressed entries parse") {
   REQUIRE(eqs[1].bands[0].frequencyHz == 1000.0);
 }
 
+TEST_CASE("AutoEQ online index parses") {
+  const char *text =
+      "# Index\n\n"
+      "- [1MORE Aero (ANC Off)](./HypetheSonics/GRAS%20RA0045%20in-ear/"
+      "1MORE%20Aero%20(ANC%20Off)) by HypetheSonics on GRAS RA0045\n"
+      "- [1MORE ComfoBuds Mini](./DHRME/in-ear/1MORE%20ComfoBuds%20Mini) by "
+      "DHRME\n";
+  auto list = apo::ParseAutoEqIndex(text);
+  REQUIRE(list.size() == 2);
+  REQUIRE(list[0].name == "1MORE Aero (ANC Off)");
+  REQUIRE(list[0].source == "HypetheSonics");
+  REQUIRE(list[0].rig == "GRAS RA0045");
+  REQUIRE(list[1].rig.empty());
+  REQUIRE(apo::ParametricEqUrl(list[1]) ==
+          std::string(apo::kAutoEqResultsUrl) +
+              "DHRME/in-ear/1MORE%20ComfoBuds%20Mini/"
+              "1MORE%20ComfoBuds%20Mini%20ParametricEQ.txt");
+}
+
 TEST_CASE("AutoEQ target names are readable") {
   REQUIRE(apo::AutoEqTargetName("AutoEQCompressedHarman5.txt") == "Harman");
   REQUIRE(apo::AutoEqTargetName("AutoEQCompressedIEFBass5.txt") ==

@@ -1,6 +1,8 @@
 #include "core/ApoInstall.h"
 #include "core/AudioDevices.h"
 #include "core/AutoEq.h"
+#include "core/Http.h"
+#include "core/TextFile.h"
 #include "core/ConfigFile.h"
 #include "core/DeviceProfiles.h"
 #include "core/PeaceImport.h"
@@ -297,10 +299,43 @@ void ShowError(HWND hwnd, const std::wstring &message) {
   MessageBoxW(hwnd, message.c_str(), L"ApoGUI", MB_OK | MB_ICONWARNING);
 }
 
+bool ApplyImported(HWND hwnd, const apo::ImportResult &imported,
+                   const wchar_t *empty);
+std::filesystem::path SettingsPath();
+
+std::wstring FromUtf8(const std::string &s) {
+  int size = MultiByteToWideChar(CP_UTF8, 0, s.data(),
+                                 static_cast<int>(s.size()), nullptr, 0);
+  std::wstring out(size, L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()),
+                      out.data(), size);
+  return out;
+}
+
+std::vector<apo::OnlineHeadphone> LoadOnlineIndex() {
+  std::filesystem::path cache = SettingsPath().parent_path() / "autoeq-index.md";
+  std::error_code ec;
+  auto age = std::filesystem::file_time_type::clock::now() -
+             std::filesystem::last_write_time(cache, ec);
+  if (ec || age > std::chrono::days(7)) {
+    if (auto text = apo::HttpGet(std::string(apo::kAutoEqResultsUrl) +
+                                 "INDEX.md")) {
+      std::filesystem::create_directories(cache.parent_path(), ec);
+      apo::WriteTextFileAtomic(cache, *text);
+      return apo::ParseAutoEqIndex(*text);
+    }
+  }
+  if (auto text = apo::ReadTextFile(cache))
+    return apo::ParseAutoEqIndex(*text);
+  return {};
+}
+
 struct HeadphonePicker {
   HWND window = nullptr, target = nullptr, search = nullptr, list = nullptr;
   std::vector<std::filesystem::path> files;
   std::vector<apo::HeadphoneEq> eqs;
+  std::vector<apo::OnlineHeadphone> online;
+  bool isOnline = false;
   std::vector<std::wstring> labels;
   HWND owner = nullptr;
   bool done = false;
@@ -334,16 +369,29 @@ void FillPickerList(HeadphonePicker &p) {
 
 void LoadPickerTarget(HeadphonePicker &p) {
   LRESULT index = SendMessageW(p.target, CB_GETCURSEL, 0, 0);
-  if (index < 0 || static_cast<size_t>(index) >= p.files.size())
+  if (index < 0 || static_cast<size_t>(index) > p.files.size())
     return;
   HCURSOR old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
-  p.eqs = apo::LoadAutoEq(p.files[index]);
-  std::ranges::sort(p.eqs, {}, &apo::HeadphoneEq::name);
   p.labels.clear();
-  for (const apo::HeadphoneEq &eq : p.eqs)
-    p.labels.push_back(Widen(eq.name) + L"  (" + Widen(eq.source) + L", " +
-                       Widen(eq.category) + L")");
+  p.isOnline = index == 0;
+  if (p.isOnline) {
+    if (p.online.empty())
+      p.online = LoadOnlineIndex();
+    for (const apo::OnlineHeadphone &h : p.online)
+      p.labels.push_back(FromUtf8(h.name) + L"  (" + FromUtf8(h.source) +
+                         (h.rig.empty() ? L"" : L" on " + FromUtf8(h.rig)) +
+                         L")");
+  } else {
+    p.eqs = apo::LoadAutoEq(p.files[index - 1]);
+    std::ranges::sort(p.eqs, {}, &apo::HeadphoneEq::name);
+    for (const apo::HeadphoneEq &eq : p.eqs)
+      p.labels.push_back(Widen(eq.name) + L"  (" + Widen(eq.source) + L", " +
+                         Widen(eq.category) + L")");
+  }
   SetCursor(old);
+  if (p.isOnline && p.online.empty())
+    ShowError(p.window, L"Couldn't download the AutoEQ list. Check your "
+                        L"internet connection, or pick a saved list.");
   FillPickerList(p);
 }
 
@@ -353,6 +401,25 @@ void ApplyPickerSelection(HeadphonePicker &p) {
     return;
   size_t index =
       static_cast<size_t>(SendMessageW(p.list, LB_GETITEMDATA, row, 0));
+  if (p.isOnline) {
+    if (index >= p.online.size())
+      return;
+    HCURSOR old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+    auto text = apo::HttpGet(apo::ParametricEqUrl(p.online[index]));
+    SetCursor(old);
+    if (!text) {
+      ShowError(p.window, L"Couldn't download this headphone's EQ.");
+      return;
+    }
+    if (ApplyImported(p.owner, apo::ImportProfile(apo::ParseConfig(*text)),
+                      L"The downloaded EQ had no filters.")) {
+      g_view->SetMessage(L"Applied the AutoEQ correction for " +
+                         FromUtf8(p.online[index].name) + L".");
+      AfterInput(p.owner, true);
+      p.done = true;
+    }
+    return;
+  }
   if (index >= p.eqs.size())
     return;
   const apo::HeadphoneEq &eq = p.eqs[index];
@@ -393,12 +460,6 @@ void ShowHeadphonePicker(HWND owner) {
   HeadphonePicker p;
   p.owner = owner;
   p.files = apo::FindAutoEqFiles(ConfigDir());
-  if (p.files.empty()) {
-    ShowError(owner, L"No headphone data was found in the Equalizer APO "
-                     L"config folder. It comes with Peace's AutoEQ files "
-                     L"(AutoEQCompressed*.txt).");
-    return;
-  }
 
   HINSTANCE instance = GetModuleHandleW(nullptr);
   WNDCLASSW wc{};
@@ -452,10 +513,13 @@ void ShowHeadphonePicker(HWND owner) {
           90, 30);
   control(L"BUTTON", L"Cancel", WS_TABSTOP, IDCANCEL, 354, 436, 90, 30);
 
+  SendMessageW(p.target, CB_ADDSTRING, 0,
+               reinterpret_cast<LPARAM>(L"Latest from AutoEQ (online)"));
   for (const auto &file : p.files)
     SendMessageW(p.target, CB_ADDSTRING, 0,
                  reinterpret_cast<LPARAM>(
-                     Widen(apo::AutoEqTargetName(file)).c_str()));
+                     (Widen(apo::AutoEqTargetName(file)) + L" (saved)")
+                         .c_str()));
   SendMessageW(p.target, CB_SETCURSEL, 0, 0);
 
   g_picker = &p;
@@ -643,6 +707,7 @@ enum PresetCommand : UINT {
   kExport,
   kImportPeace,
   kHeadphones,
+  kPaste,
   kPresetHotkey,
   kPresetShortcut,
   kFirstPreset = 1000,
@@ -721,14 +786,11 @@ void ImportPeacePresets(HWND hwnd) {
   MessageBoxW(hwnd, message.c_str(), L"ApoGUI", MB_OK | MB_ICONINFORMATION);
 }
 
-void ImportFile(HWND hwnd) {
-  auto path = PickFile(hwnd, false, L"");
-  if (!path)
-    return;
-  apo::ImportResult imported = apo::ImportFile(*path);
+bool ApplyImported(HWND hwnd, const apo::ImportResult &imported,
+                   const wchar_t *empty) {
   if (imported.profile.bands.empty() && imported.profile.preampDb == 0.0) {
-    ShowError(hwnd, L"No filters were found in this file.");
-    return;
+    ShowError(hwnd, empty);
+    return false;
   }
   g_view->ImportProfile(imported.profile);
   if (!imported.unsupported.empty()) {
@@ -739,6 +801,32 @@ void ImportFile(HWND hwnd) {
       message += L"\n...";
     MessageBoxW(hwnd, message.c_str(), L"ApoGUI", MB_OK | MB_ICONINFORMATION);
   }
+  return true;
+}
+
+void ImportFile(HWND hwnd) {
+  auto path = PickFile(hwnd, false, L"");
+  if (path)
+    ApplyImported(hwnd, apo::ImportFile(*path),
+                  L"No filters were found in this file.");
+}
+
+std::string ToUtf8(const std::wstring &s);
+
+void PasteEq(HWND hwnd) {
+  std::wstring text;
+  if (OpenClipboard(hwnd)) {
+    if (HANDLE data = GetClipboardData(CF_UNICODETEXT)) {
+      if (auto *chars = static_cast<const wchar_t *>(GlobalLock(data))) {
+        text = chars;
+        GlobalUnlock(data);
+      }
+    }
+    CloseClipboard();
+  }
+  ApplyImported(hwnd, apo::ImportProfile(apo::ParseConfig(ToUtf8(text))),
+                L"The clipboard has no Equalizer APO filters. On autoeq.app, "
+                L"choose Equalizer APO and copy the ParametricEQ text.");
 }
 
 void ExportFile(HWND hwnd) {
@@ -777,15 +865,6 @@ std::string ToUtf8(const std::wstring &s) {
   std::string out(size, '\0');
   WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()),
                       out.data(), size, nullptr, nullptr);
-  return out;
-}
-
-std::wstring FromUtf8(const std::string &s) {
-  int size = MultiByteToWideChar(CP_UTF8, 0, s.data(),
-                                 static_cast<int>(s.size()), nullptr, 0);
-  std::wstring out(size, L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()),
-                      out.data(), size);
   return out;
 }
 
@@ -1042,6 +1121,7 @@ void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   AppendMenuW(menu, MF_STRING | (storage ? 0 : MF_GRAYED), kHeadphones,
               L"Find my headphones...");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kPaste, L"Paste from autoeq.app");
   AppendMenuW(menu, MF_STRING, kImport, L"Import from file...");
   AppendMenuW(menu, MF_STRING, kExport, L"Export to file...");
   AppendMenuW(menu, MF_STRING | (storage ? 0 : MF_GRAYED), kImportPeace,
@@ -1089,6 +1169,9 @@ void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
     break;
   case kHeadphones:
     ShowHeadphonePicker(hwnd);
+    break;
+  case kPaste:
+    PasteEq(hwnd);
     break;
   case kPresetHotkey:
     g_captureTarget = ToUtf8(current);
