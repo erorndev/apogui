@@ -35,8 +35,14 @@ target_link_libraries(apo_core PUBLIC nlohmann_json::nlohmann_json kissfft::kiss
 
 add_executable(ApoGUI WIN32
   src/Main.cpp
+  src/ui/Layout.cpp
+  src/ui/Layout.h
+  src/ui/MainView.cpp
+  src/ui/MainView.h
   src/ui/Renderer.cpp
   src/ui/Renderer.h
+  src/ui/Text.cpp
+  src/ui/Text.h
 )
 target_link_libraries(ApoGUI PRIVATE
   apo_core

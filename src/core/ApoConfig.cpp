@@ -54,29 +54,6 @@ std::optional<double> ToDouble(std::string_view s) {
   return value;
 }
 
-struct TypeCode {
-  Band::Type type;
-  std::string_view code;
-};
-
-constexpr TypeCode kTypeCodes[] = {
-    {Band::Type::Peaking, "PK"},    {Band::Type::LowShelf, "LSC"},
-    {Band::Type::HighShelf, "HSC"}, {Band::Type::LowPass, "LPQ"},
-    {Band::Type::HighPass, "HPQ"},
-};
-
-bool HasGain(Band::Type type) {
-  return type != Band::Type::LowPass && type != Band::Type::HighPass;
-}
-
-std::string_view CodeFor(Band::Type type) {
-  for (const TypeCode &tc : kTypeCodes) {
-    if (tc.type == type)
-      return tc.code;
-  }
-  return "PK";
-}
-
 std::optional<Preamp> ParsePreamp(std::string_view line) {
   constexpr std::string_view kKey = "Preamp:";
   if (!StartsWithI(line, kKey))
@@ -116,9 +93,9 @@ std::optional<Band> ParseFilter(std::string_view line) {
     return std::nullopt;
 
   bool knownType = false;
-  for (const TypeCode &tc : kTypeCodes) {
-    if (IEquals(t[1], tc.code)) {
-      band.type = tc.type;
+  for (Band::Type type : kBandTypes) {
+    if (IEquals(t[1], TypeCode(type))) {
+      band.type = type;
       knownType = true;
       break;
     }
@@ -195,7 +172,7 @@ std::string SerializeConfig(const ApoConfig &config) {
     } else if (const auto *band = std::get_if<Band>(&entry)) {
       ++filterNumber;
       out += std::format("Filter {}: {} {} Fc {} Hz", filterNumber,
-                         band->enabled ? "ON" : "OFF", CodeFor(band->type),
+                         band->enabled ? "ON" : "OFF", TypeCode(band->type),
                          band->frequencyHz);
       if (HasGain(band->type))
         out += std::format(" Gain {} dB", band->gainDb);

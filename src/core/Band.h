@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string_view>
+
 namespace apo {
 
 struct Band {
@@ -13,5 +15,13 @@ struct Band {
 
   bool operator==(const Band &) const = default;
 };
+
+inline constexpr Band::Type kBandTypes[] = {
+    Band::Type::Peaking, Band::Type::LowShelf, Band::Type::HighShelf,
+    Band::Type::LowPass, Band::Type::HighPass,
+};
+
+std::string_view TypeCode(Band::Type type);
+bool HasGain(Band::Type type);
 
 }

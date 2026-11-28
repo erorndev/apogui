@@ -5,6 +5,8 @@ using Microsoft::WRL::ComPtr;
 namespace apo {
 
 bool Renderer::Initialize(HWND hwnd) {
+  dpi_ = static_cast<float>(GetDpiForWindow(hwnd));
+
   UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
   if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
                                nullptr, 0, D3D11_SDK_VERSION, &device_, nullptr,
@@ -56,6 +58,14 @@ void Renderer::Resize(UINT width, UINT height) {
   CreateTargetBitmap();
 }
 
+void Renderer::SetDpi(float dpi) {
+  dpi_ = dpi;
+  if (!d2dContext_)
+    return;
+  d2dContext_->SetTarget(nullptr);
+  CreateTargetBitmap();
+}
+
 void Renderer::BeginFrame() { d2dContext_->BeginDraw(); }
 
 void Renderer::EndFrame() {
@@ -71,7 +81,8 @@ bool Renderer::CreateTargetBitmap() {
   D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
       D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
       D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
-                        D2D1_ALPHA_MODE_PREMULTIPLIED));
+                        D2D1_ALPHA_MODE_PREMULTIPLIED),
+      dpi_, dpi_);
 
   ComPtr<ID2D1Bitmap1> bitmap;
   if (FAILED(d2dContext_->CreateBitmapFromDxgiSurface(surface.Get(), &props,

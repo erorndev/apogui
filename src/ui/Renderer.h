@@ -12,6 +12,7 @@ class Renderer {
 public:
   bool Initialize(HWND hwnd);
   void Resize(UINT width, UINT height);
+  void SetDpi(float dpi);
 
   void BeginFrame();
   void EndFrame();
@@ -20,6 +21,8 @@ public:
 
 private:
   bool CreateTargetBitmap();
+
+  float dpi_ = 96.0f;
 
   Microsoft::WRL::ComPtr<ID3D11Device> device_;
   Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
