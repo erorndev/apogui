@@ -7,10 +7,35 @@
 
 #include <d2d1_1.h>
 
+#include <optional>
+
 namespace apo {
+
+inline constexpr double kCurveMinHz = 20.0;
+inline constexpr double kCurveMaxHz = 20000.0;
+inline constexpr float kMarkerRadius = 8.0f;
+
+struct CurvePlot {
+  D2D1_RECT_F area;
+
+  static CurvePlot For(const D2D1_RECT_F &rect);
+  bool Valid() const;
+  float X(double hz) const;
+  float Y(double db) const;
+  double HzAt(float x) const;
+  double DbPerPixel() const;
+};
+
+struct CurveState {
+  std::optional<size_t> selected;
+  std::optional<size_t> hovered;
+};
+
+D2D1_POINT_2F MarkerCenter(const CurvePlot &plot, const ApoConfig &config,
+                           const Band &band);
 
 void DrawResponseCurve(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
                        const Palette &palette, const ApoConfig &config,
-                       const D2D1_RECT_F &rect);
+                       const D2D1_RECT_F &rect, const CurveState &state);
 
 }

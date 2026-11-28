@@ -13,6 +13,7 @@ public:
   bool Initialize(HWND hwnd);
   void Resize(UINT width, UINT height);
   void SetDpi(float dpi);
+  float Dpi() const { return dpi_; }
 
   void BeginFrame();
   void EndFrame();

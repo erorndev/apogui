@@ -2,6 +2,8 @@
 
 #include "ui/ResponseCurve.h"
 
+#include <algorithm>
+#include <cmath>
 #include <format>
 #include <string>
 
@@ -13,8 +15,20 @@ constexpr float kPanelWidth = 300.0f;
 constexpr float kSectionHeaderHeight = 48.0f;
 constexpr float kTableHeaderHeight = 28.0f;
 constexpr float kRowHeight = 32.0f;
+constexpr float kRowInset = 6.0f;
 constexpr float kMinCurveHeight = 220.0f;
 constexpr float kBadgeRadius = 8.0f;
+constexpr float kMarkerHitRadius = 12.0f;
+
+constexpr double kMinGainDb = -20.0;
+constexpr double kMaxGainDb = 20.0;
+constexpr double kMinQ = 0.1;
+constexpr double kMaxQ = 20.0;
+constexpr double kQStep = 1.12;
+constexpr double kFreqStepOctaves = 1.0 / 24.0;
+constexpr double kFineFreqStepOctaves = 1.0 / 96.0;
+constexpr double kGainStepDb = 0.5;
+constexpr double kFineGainStepDb = 0.1;
 
 struct Column {
   float x;
@@ -43,27 +57,28 @@ D2D1_RECT_F BottomHalf(D2D1_RECT_F rect) {
   return rect;
 }
 
+bool Contains(const D2D1_RECT_F &rect, float x, float y) {
+  return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+}
+
+D2D1_RECT_F RowHighlight(const D2D1_RECT_F &row) {
+  return D2D1::RectF(row.left - kRowInset, row.top, row.right + kRowInset,
+                     row.bottom);
+}
+
 std::wstring FrequencyText(double hz) {
   return hz >= 1000.0 ? std::format(L"{:.3g}k", hz / 1000.0)
                       : std::format(L"{:.0f}", hz);
 }
 
-std::wstring DeviceText(const ApoConfig &config) {
-  constexpr std::string_view kKey = "Device:";
-  for (const ConfigEntry &entry : config.entries) {
-    const auto *raw = std::get_if<std::string>(&entry);
-    if (!raw || raw->compare(0, kKey.size(), kKey) != 0)
-      continue;
-    std::string name = raw->substr(kKey.size());
-    size_t guid = name.rfind(" {");
-    if (guid != std::string::npos)
-      name.resize(guid);
-    size_t start = name.find_first_not_of(' ');
-    if (start == std::string::npos)
-      break;
-    return std::wstring(name.begin() + start, name.end());
-  }
-  return L"All devices";
+std::wstring DeviceText(const std::string &device) {
+  std::string name = device;
+  size_t guid = name.rfind(" {");
+  if (guid != std::string::npos)
+    name.resize(guid);
+  if (name.empty())
+    return L"All devices";
+  return std::wstring(name.begin(), name.end());
 }
 
 std::wstring TypeText(Band::Type type) {
@@ -71,11 +86,26 @@ std::wstring TypeText(Band::Type type) {
   return std::wstring(code.begin(), code.end());
 }
 
+double RoundTo(double value, double perUnit) {
+  return std::round(value * perUnit) / perUnit;
 }
 
-MainView::MainView(ApoConfig config, std::wstring message)
-    : config_(std::move(config)), message_(std::move(message)),
-      root_(YGNodeNew()) {
+void RoundBand(Band &band) {
+  band.frequencyHz =
+      RoundTo(band.frequencyHz, band.frequencyHz < 100.0 ? 10.0 : 1.0);
+  band.gainDb = RoundTo(band.gainDb, 10.0);
+  band.q = RoundTo(band.q, 100.0);
+}
+
+double ShiftOctaves(double hz, double octaves) {
+  return std::clamp(hz * std::pow(2.0, octaves), kCurveMinHz, kCurveMaxHz);
+}
+
+}
+
+MainView::MainView(Profile profile, std::wstring message)
+    : profile_(std::move(profile)), config_(ToApoConfig(profile_)),
+      message_(std::move(message)), root_(YGNodeNew()) {
   YGNodeRef root = root_.get();
   YGNodeStyleSetPadding(root, YGEdgeHorizontal, theme::kSpaceXl);
   YGNodeStyleSetPadding(root, YGEdgeVertical, theme::kSpaceLg);
@@ -102,18 +132,31 @@ MainView::MainView(ApoConfig config, std::wstring message)
   YGNodeStyleSetHeight(tableHeader_, kTableHeaderHeight);
   YGNodeStyleSetWidth(tableHeader_, kPanelWidth);
 
-  for (const ConfigEntry &entry : config_.entries) {
-    if (const auto *band = std::get_if<Band>(&entry)) {
-      YGNodeRef row = AddChild(panel_);
-      YGNodeStyleSetHeight(row, kRowHeight);
-      YGNodeStyleSetWidth(row, kPanelWidth);
-      rows_.push_back(row);
-      rowBands_.push_back(band);
-    }
+  for (size_t i = 0; i < profile_.bands.size(); ++i) {
+    YGNodeRef row = AddChild(panel_);
+    YGNodeStyleSetHeight(row, kRowHeight);
+    YGNodeStyleSetWidth(row, kPanelWidth);
+    rows_.push_back(row);
   }
 }
 
 void MainView::SetPalette(const Palette &palette) { palette_ = palette; }
+
+void MainView::SetMessage(std::wstring message) {
+  message_ = std::move(message);
+}
+
+bool MainView::TakeEdited() {
+  bool edited = edited_;
+  edited_ = false;
+  return edited;
+}
+
+void MainView::Changed(size_t band) {
+  RoundBand(profile_.bands[band]);
+  config_ = ToApoConfig(profile_);
+  edited_ = true;
+}
 
 void MainView::Arrange(float width, float height) {
   YGNodeRef root = root_.get();
@@ -130,11 +173,144 @@ void MainView::Arrange(float width, float height) {
   YGNodeCalculateLayout(root, width, height, YGDirectionLTR);
 }
 
+std::optional<size_t> MainView::HitTest(float x, float y) const {
+  CurvePlot plot = CurvePlot::For(AbsoluteRect(curve_));
+  if (plot.Valid()) {
+    for (size_t i = profile_.bands.size(); i-- > 0;) {
+      const Band &band = profile_.bands[i];
+      if (band.frequencyHz < kCurveMinHz || band.frequencyHz > kCurveMaxHz)
+        continue;
+      D2D1_POINT_2F c = MarkerCenter(plot, config_, band);
+      float dx = x - c.x;
+      float dy = y - c.y;
+      if (dx * dx + dy * dy <= kMarkerHitRadius * kMarkerHitRadius)
+        return i;
+    }
+  }
+  for (size_t i = 0; i < rows_.size(); ++i) {
+    if (Contains(RowHighlight(AbsoluteRect(rows_[i])), x, y))
+      return i;
+  }
+  return std::nullopt;
+}
+
+bool MainView::OnMouseMove(float x, float y) {
+  if (drag_) {
+    Band &band = profile_.bands[drag_->band];
+    CurvePlot plot = CurvePlot::For(AbsoluteRect(curve_));
+    band.frequencyHz = std::clamp(
+        plot.HzAt(plot.X(drag_->startHz) + (x - drag_->startX)), kCurveMinHz,
+        kCurveMaxHz);
+    if (HasGain(band.type))
+      band.gainDb =
+          std::clamp(drag_->startGain - (y - drag_->startY) * plot.DbPerPixel(),
+                     kMinGainDb, kMaxGainDb);
+    Changed(drag_->band);
+    return true;
+  }
+
+  std::optional<size_t> hovered = HitTest(x, y);
+  if (hovered == hovered_)
+    return false;
+  hovered_ = hovered;
+  return true;
+}
+
+bool MainView::OnMouseDown(float x, float y) {
+  std::optional<size_t> hit = HitTest(x, y);
+  selected_ = hit;
+  if (!hit)
+    return true;
+
+  CurvePlot plot = CurvePlot::For(AbsoluteRect(curve_));
+  if (plot.Valid() && Contains(AbsoluteRect(curve_), x, y)) {
+    const Band &band = profile_.bands[*hit];
+    drag_ = Drag{*hit, x, y, band.frequencyHz, band.gainDb};
+  }
+  return true;
+}
+
+bool MainView::OnMouseUp() {
+  if (!drag_)
+    return false;
+  drag_.reset();
+  return true;
+}
+
+bool MainView::OnWheel(float x, float y, float notches) {
+  std::optional<size_t> target = HitTest(x, y);
+  if (!target)
+    target = selected_;
+  if (!target)
+    return false;
+  Band &band = profile_.bands[*target];
+  band.q = std::clamp(band.q * std::pow(kQStep, notches), kMinQ, kMaxQ);
+  selected_ = target;
+  Changed(*target);
+  return true;
+}
+
+bool MainView::OnKey(WPARAM key, bool shift) {
+  size_t count = profile_.bands.size();
+  if (count == 0)
+    return false;
+
+  if (key == VK_TAB) {
+    if (!selected_)
+      selected_ = shift ? count - 1 : 0;
+    else
+      selected_ = (*selected_ + (shift ? count - 1 : 1)) % count;
+    return true;
+  }
+  if (key == VK_ESCAPE) {
+    bool had = selected_.has_value();
+    selected_.reset();
+    return had;
+  }
+  if (!selected_)
+    return false;
+
+  Band &band = profile_.bands[*selected_];
+  double freqStep = shift ? kFineFreqStepOctaves : kFreqStepOctaves;
+  double gainStep = shift ? kFineGainStepDb : kGainStepDb;
+  switch (key) {
+  case VK_LEFT:
+    band.frequencyHz = ShiftOctaves(band.frequencyHz, -freqStep);
+    break;
+  case VK_RIGHT:
+    band.frequencyHz = ShiftOctaves(band.frequencyHz, freqStep);
+    break;
+  case VK_UP:
+    if (!HasGain(band.type))
+      return false;
+    band.gainDb = std::clamp(band.gainDb + gainStep, kMinGainDb, kMaxGainDb);
+    break;
+  case VK_DOWN:
+    if (!HasGain(band.type))
+      return false;
+    band.gainDb = std::clamp(band.gainDb - gainStep, kMinGainDb, kMaxGainDb);
+    break;
+  case VK_PRIOR:
+    band.q = std::clamp(band.q * kQStep, kMinQ, kMaxQ);
+    break;
+  case VK_NEXT:
+    band.q = std::clamp(band.q / kQStep, kMinQ, kMaxQ);
+    break;
+  case VK_SPACE:
+    band.enabled = !band.enabled;
+    break;
+  default:
+    return false;
+  }
+  Changed(*selected_);
+  return true;
+}
+
 void MainView::Draw(ID2D1DeviceContext *ctx, Text &text) {
   ctx->Clear(D2D1::ColorF(palette_.background.rgb));
   DrawChartHeader(ctx, text);
   DrawResponseCurve(ctx, text, brushes_, palette_, config_,
-                    AbsoluteRect(curve_));
+                    AbsoluteRect(curve_), CurveState{selected_, hovered_});
   DrawSeparator(ctx);
   DrawBandList(ctx, text);
 }
@@ -146,16 +322,11 @@ void MainView::DrawChartHeader(ID2D1DeviceContext *ctx, Text &text) {
 
   std::wstring summary = message_;
   if (summary.empty()) {
-    double preamp = 0.0;
-    for (const ConfigEntry &entry : config_.entries) {
-      if (const auto *p = std::get_if<Preamp>(&entry))
-        preamp += p->gainDb;
-    }
     size_t on = 0;
-    for (const Band *band : rowBands_)
-      on += band->enabled ? 1 : 0;
-    summary = std::format(L"Preamp {:+.1f} dB, {} of {} bands on", preamp,
-                          on, rowBands_.size());
+    for (const Band &band : profile_.bands)
+      on += band.enabled ? 1 : 0;
+    summary = std::format(L"Preamp {:+.1f} dB, {} of {} bands on",
+                          profile_.preampDb, on, profile_.bands.size());
   }
   text.Draw(ctx, summary, BottomHalf(header),
             brushes_.Get(ctx, palette_.secondaryLabel), theme::kCaption);
@@ -182,7 +353,7 @@ void MainView::DrawBandList(ID2D1DeviceContext *ctx, Text &text) {
 
   D2D1_RECT_F title = AbsoluteRect(panelTitle_);
   text.Draw(ctx, L"Bands", TopHalf(title), label, theme::kTitle);
-  text.Draw(ctx, DeviceText(config_), BottomHalf(title), secondary,
+  text.Draw(ctx, DeviceText(profile_.device), BottomHalf(title), secondary,
             theme::kCaption);
 
   D2D1_RECT_F head = AbsoluteRect(tableHeader_);
@@ -207,9 +378,17 @@ void MainView::DrawBandList(ID2D1DeviceContext *ctx, Text &text) {
   }
 
   for (size_t i = 0; i < rows_.size(); ++i) {
-    const Band &band = *rowBands_[i];
+    const Band &band = profile_.bands[i];
     D2D1_RECT_F row = AbsoluteRect(rows_[i]);
     ID2D1SolidColorBrush *ink = band.enabled ? label : secondary;
+
+    if (selected_ == i || hovered_ == i) {
+      Color tint = selected_ == i ? Color{palette_.accent.rgb, 0.16f}
+                                  : Color{palette_.label.rgb, 0.06f};
+      ctx->FillRoundedRectangle(
+          D2D1::RoundedRect(RowHighlight(row), 4.0f, 4.0f),
+          brushes_.Get(ctx, tint));
+    }
 
     D2D1_RECT_F badge = Cell(row, kIndexColumn);
     D2D1_POINT_2F center = D2D1::Point2F((badge.left + badge.right) * 0.5f,

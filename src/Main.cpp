@@ -1,4 +1,5 @@
 #include "core/ApoInstall.h"
+#include "core/ConfigFile.h"
 #include "core/FirstRun.h"
 #include "core/Profile.h"
 #include "ui/Appearance.h"
@@ -8,6 +9,7 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <windowsx.h>
 
 #include <cwchar>
 
@@ -43,12 +45,17 @@ void OfferFirstTimeSetup(HWND hwnd, const std::filesystem::path &dir) {
                 MB_OK | MB_ICONWARNING);
 }
 
+constexpr UINT_PTR kSaveTimer = 1;
+constexpr UINT kSaveDelayMs = 300;
+
+std::filesystem::path g_profilePath;
+
 std::unique_ptr<apo::MainView> CreateView(HWND hwnd) {
   std::filesystem::path path = g_profileArg;
   if (path.empty()) {
     auto dir = apo::FindConfigDirectory();
     if (!dir)
-      return std::make_unique<apo::MainView>(apo::ToApoConfig({}),
+      return std::make_unique<apo::MainView>(apo::Profile{},
                                              L"Equalizer APO not found");
     path = *dir / apo::kProfileFile;
     if (!std::filesystem::exists(path))
@@ -57,21 +64,45 @@ std::unique_ptr<apo::MainView> CreateView(HWND hwnd) {
 
   if (!std::filesystem::exists(path))
     return std::make_unique<apo::MainView>(
-        apo::ToApoConfig({}), L"No profile yet. Your Equalizer APO settings "
-                              L"weren't imported.");
+        apo::Profile{}, L"No profile yet. Your Equalizer APO settings "
+                        L"weren't imported.");
 
   auto profile = apo::LoadProfile(path);
   if (!profile)
     return std::make_unique<apo::MainView>(
-        apo::ToApoConfig({}),
+        apo::Profile{},
         L"apogui.yaml couldn't be read. Check the file for errors.");
 
-  return std::make_unique<apo::MainView>(apo::ToApoConfig(*profile), L"");
+  g_profilePath = path;
+  return std::make_unique<apo::MainView>(std::move(*profile), L"");
 }
 
 apo::Renderer g_renderer;
 apo::Text g_text;
 std::unique_ptr<apo::MainView> g_view;
+
+void SaveNow() {
+  if (g_profilePath.empty())
+    return;
+  const apo::Profile &profile = g_view->GetProfile();
+  std::filesystem::path apoFile = g_profilePath.parent_path() / apo::kApoFile;
+  bool saved = apo::SaveProfile(g_profilePath, profile) &&
+               apo::SaveConfig(apoFile, apo::ToApoConfig(profile));
+  g_view->SetMessage(saved ? L""
+                           : L"Couldn't save. Check that the Equalizer APO "
+                             L"config folder is writable.");
+}
+
+void AfterInput(HWND hwnd, bool redraw) {
+  if (g_view->TakeEdited())
+    SetTimer(hwnd, kSaveTimer, kSaveDelayMs, nullptr);
+  if (redraw)
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+float ToDips(int pixels) {
+  return pixels * 96.0f / g_renderer.Dpi();
+}
 
 void ApplyAppearance(HWND hwnd) {
   apo::Palette palette = apo::SystemPalette();
@@ -116,6 +147,47 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   }
   case WM_SIZE:
     g_renderer.Resize(LOWORD(lp), HIWORD(lp));
+    return 0;
+  case WM_MOUSEMOVE:
+    AfterInput(hwnd, g_view->OnMouseMove(ToDips(GET_X_LPARAM(lp)),
+                                         ToDips(GET_Y_LPARAM(lp))));
+    return 0;
+  case WM_LBUTTONDOWN:
+    SetFocus(hwnd);
+    AfterInput(hwnd, g_view->OnMouseDown(ToDips(GET_X_LPARAM(lp)),
+                                         ToDips(GET_Y_LPARAM(lp))));
+    if (g_view->Dragging())
+      SetCapture(hwnd);
+    return 0;
+  case WM_LBUTTONUP:
+    if (GetCapture() == hwnd)
+      ReleaseCapture();
+    AfterInput(hwnd, g_view->OnMouseUp());
+    return 0;
+  case WM_CAPTURECHANGED:
+    AfterInput(hwnd, g_view->OnMouseUp());
+    return 0;
+  case WM_MOUSEWHEEL: {
+    POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+    ScreenToClient(hwnd, &p);
+    float notches = GET_WHEEL_DELTA_WPARAM(wp) / static_cast<float>(WHEEL_DELTA);
+    AfterInput(hwnd, g_view->OnWheel(ToDips(p.x), ToDips(p.y), notches));
+    return 0;
+  }
+  case WM_KEYDOWN:
+    AfterInput(hwnd, g_view->OnKey(wp, GetKeyState(VK_SHIFT) < 0));
+    return 0;
+  case WM_TIMER:
+    if (wp == kSaveTimer) {
+      KillTimer(hwnd, kSaveTimer);
+      SaveNow();
+      InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return 0;
+  case WM_CLOSE:
+    if (KillTimer(hwnd, kSaveTimer))
+      SaveNow();
+    DestroyWindow(hwnd);
     return 0;
   case WM_DPICHANGED: {
     g_renderer.SetDpi(static_cast<float>(LOWORD(wp)));

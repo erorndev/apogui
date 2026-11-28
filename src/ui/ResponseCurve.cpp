@@ -14,37 +14,15 @@ using Microsoft::WRL::ComPtr;
 namespace apo {
 namespace {
 
-constexpr double kMinHz = 20.0;
-constexpr double kMaxHz = 20000.0;
 constexpr double kRangeDb = 15.0;
 constexpr double kSampleRate = 48000.0;
 constexpr float kAxisWidth = 32.0f;
 constexpr float kLabelHeight = 20.0f;
-constexpr float kMarkerRadius = 8.0f;
+constexpr float kSelectionRing = 4.0f;
 
 constexpr double kGridHz[] = {20,   50,   100,  200,   500,
                               1000, 2000, 5000, 10000, 20000};
 constexpr double kLabelHz[] = {50, 100, 200, 500, 1000, 2000, 5000, 10000};
-
-struct Plot {
-  D2D1_RECT_F area;
-
-  float X(double hz) const {
-    double t = std::log10(hz / kMinHz) / std::log10(kMaxHz / kMinHz);
-    return area.left + static_cast<float>(t) * (area.right - area.left);
-  }
-
-  float Y(double db) const {
-    float mid = (area.top + area.bottom) * 0.5f;
-    float half = (area.bottom - area.top) * 0.5f;
-    return mid - static_cast<float>(db / kRangeDb) * half;
-  }
-
-  double HzAt(float x) const {
-    double t = (x - area.left) / (area.right - area.left);
-    return kMinHz * std::pow(kMaxHz / kMinHz, t);
-  }
-};
 
 std::wstring HzLabel(double hz) {
   return hz >= 1000.0 ? std::format(L"{:g}k", hz / 1000.0)
@@ -52,7 +30,7 @@ std::wstring HzLabel(double hz) {
 }
 
 void DrawAxes(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
-              const Palette &palette, const Plot &plot,
+              const Palette &palette, const CurvePlot &plot,
               const D2D1_RECT_F &rect) {
   ID2D1SolidColorBrush *grid = brushes.Get(ctx, palette.grid);
   ID2D1SolidColorBrush *zero = brushes.Get(ctx, palette.gridStrong);
@@ -94,14 +72,7 @@ void DrawAxes(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
 
 void DrawCurve(ID2D1DeviceContext *ctx, Brushes &brushes,
                const Palette &palette, const ApoConfig &config,
-               const Plot &plot) {
-  ComPtr<ID2D1Factory> factory;
-  ctx->GetFactory(&factory);
-  ComPtr<ID2D1PathGeometry> path;
-  ComPtr<ID2D1GeometrySink> sink;
-  if (FAILED(factory->CreatePathGeometry(&path)) || FAILED(path->Open(&sink)))
-    return;
-
+               const CurvePlot &plot) {
   std::vector<D2D1_POINT_2F> points;
   for (float x = plot.area.left; x <= plot.area.right; x += 1.0f) {
     double db = ResponseDb(config, plot.HzAt(x), kSampleRate);
@@ -109,6 +80,9 @@ void DrawCurve(ID2D1DeviceContext *ctx, Brushes &brushes,
   }
   if (points.size() < 2)
     return;
+
+  ComPtr<ID2D1Factory> factory;
+  ctx->GetFactory(&factory);
 
   ComPtr<ID2D1PathGeometry> area;
   ComPtr<ID2D1GeometrySink> areaSink;
@@ -125,34 +99,47 @@ void DrawCurve(ID2D1DeviceContext *ctx, Brushes &brushes,
                       brushes.Get(ctx, {palette.accent.rgb, 0.16f}));
   }
 
-  sink->BeginFigure(points.front(), D2D1_FIGURE_BEGIN_HOLLOW);
-  sink->AddLines(points.data() + 1, static_cast<UINT32>(points.size() - 1));
-  sink->EndFigure(D2D1_FIGURE_END_OPEN);
-  sink->Close();
-
-  ctx->DrawGeometry(path.Get(), brushes.Get(ctx, palette.accent), 2.0f);
+  ComPtr<ID2D1PathGeometry> line;
+  ComPtr<ID2D1GeometrySink> lineSink;
+  if (SUCCEEDED(factory->CreatePathGeometry(&line)) &&
+      SUCCEEDED(line->Open(&lineSink))) {
+    lineSink->BeginFigure(points.front(), D2D1_FIGURE_BEGIN_HOLLOW);
+    lineSink->AddLines(points.data() + 1,
+                       static_cast<UINT32>(points.size() - 1));
+    lineSink->EndFigure(D2D1_FIGURE_END_OPEN);
+    lineSink->Close();
+    ctx->DrawGeometry(line.Get(), brushes.Get(ctx, palette.accent), 2.0f);
+  }
 }
 
 void DrawMarkers(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
                  const Palette &palette, const ApoConfig &config,
-                 const Plot &plot) {
+                 const CurvePlot &plot, const CurveState &state) {
   size_t index = 0;
   for (const ConfigEntry &entry : config.entries) {
     const auto *band = std::get_if<Band>(&entry);
     if (!band)
       continue;
-    ++index;
-    if (band->frequencyHz < kMinHz || band->frequencyHz > kMaxHz)
+    size_t current = index++;
+    if (band->frequencyHz < kCurveMinHz || band->frequencyHz > kCurveMaxHz)
       continue;
 
-    D2D1_POINT_2F center = D2D1::Point2F(
-        plot.X(band->frequencyHz),
-        plot.Y(ResponseDb(config, band->frequencyHz, kSampleRate)));
+    D2D1_POINT_2F center = MarkerCenter(plot, config, *band);
     D2D1_ELLIPSE circle = D2D1::Ellipse(center, kMarkerRadius, kMarkerRadius);
     D2D1_RECT_F label =
         D2D1::RectF(center.x - kMarkerRadius, center.y - kMarkerRadius,
                     center.x + kMarkerRadius, center.y + kMarkerRadius);
-    std::wstring number = std::to_wstring(index);
+    std::wstring number = std::to_wstring(current + 1);
+
+    bool selected = state.selected == current;
+    bool hovered = state.hovered == current;
+    if (selected || hovered) {
+      float r = kMarkerRadius + kSelectionRing;
+      ctx->DrawEllipse(D2D1::Ellipse(center, r, r),
+                       brushes.Get(ctx, selected ? palette.label
+                                                 : palette.secondaryLabel),
+                       selected ? 2.0f : 1.0f);
+    }
 
     if (band->enabled) {
       ctx->FillEllipse(circle, brushes.Get(ctx, palette.accent));
@@ -170,26 +157,63 @@ void DrawMarkers(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
 
 }
 
+CurvePlot CurvePlot::For(const D2D1_RECT_F &rect) {
+  return {D2D1::RectF(rect.left + kAxisWidth + theme::kSpaceSm,
+                      rect.top + kLabelHeight * 1.5f,
+                      rect.right - kMarkerRadius - kSelectionRing,
+                      rect.bottom - kLabelHeight)};
+}
+
+bool CurvePlot::Valid() const {
+  return area.right > area.left && area.bottom > area.top;
+}
+
+float CurvePlot::X(double hz) const {
+  double t =
+      std::log10(hz / kCurveMinHz) / std::log10(kCurveMaxHz / kCurveMinHz);
+  return area.left + static_cast<float>(t) * (area.right - area.left);
+}
+
+float CurvePlot::Y(double db) const {
+  float mid = (area.top + area.bottom) * 0.5f;
+  float half = (area.bottom - area.top) * 0.5f;
+  return mid - static_cast<float>(db / kRangeDb) * half;
+}
+
+double CurvePlot::HzAt(float x) const {
+  double t = (x - area.left) / (area.right - area.left);
+  return kCurveMinHz * std::pow(kCurveMaxHz / kCurveMinHz, t);
+}
+
+double CurvePlot::DbPerPixel() const {
+  return 2.0 * kRangeDb / (area.bottom - area.top);
+}
+
+D2D1_POINT_2F MarkerCenter(const CurvePlot &plot, const ApoConfig &config,
+                           const Band &band) {
+  return D2D1::Point2F(
+      plot.X(band.frequencyHz),
+      plot.Y(ResponseDb(config, band.frequencyHz, kSampleRate)));
+}
+
 void DrawResponseCurve(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
                        const Palette &palette, const ApoConfig &config,
-                       const D2D1_RECT_F &rect) {
-  Plot plot{D2D1::RectF(rect.left + kAxisWidth + theme::kSpaceSm,
-                        rect.top + kLabelHeight * 1.5f,
-                        rect.right - kMarkerRadius,
-                        rect.bottom - kLabelHeight)};
-  if (plot.area.right <= plot.area.left || plot.area.bottom <= plot.area.top)
+                       const D2D1_RECT_F &rect, const CurveState &state) {
+  CurvePlot plot = CurvePlot::For(rect);
+  if (!plot.Valid())
     return;
 
   DrawAxes(ctx, text, brushes, palette, plot, rect);
 
   D2D1_RECT_F clip = plot.area;
-  clip.left -= kMarkerRadius;
-  clip.right += kMarkerRadius;
-  clip.top -= kMarkerRadius;
-  clip.bottom += kMarkerRadius;
+  float pad = kMarkerRadius + kSelectionRing + 2.0f;
+  clip.left -= pad;
+  clip.right += pad;
+  clip.top -= pad;
+  clip.bottom += pad;
   ctx->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
   DrawCurve(ctx, brushes, palette, config, plot);
-  DrawMarkers(ctx, text, brushes, palette, config, plot);
+  DrawMarkers(ctx, text, brushes, palette, config, plot, state);
   ctx->PopAxisAlignedClip();
 }
 
