@@ -26,6 +26,7 @@ struct ViewAction {
     Rename,
     FixConfig,
     MoreMenu,
+    BandMenu,
     HotkeySet,
     HotkeyClear
   };
@@ -59,6 +60,9 @@ public:
   void LoadPreset(Profile preset, const std::wstring &name);
   void ImportProfile(Profile imported);
   void SetDevice(const std::string &device);
+  enum class BulkOp { Flatten, Expand, Compress, ShiftUp, ShiftDown, Clear };
+  void ApplyBulk(BulkOp op);
+  const std::vector<Band> &CurrentBands() const { return Bands(); }
   void SetChannel(const std::string &channel);
   const std::string &Channel() const { return channel_; }
   void BeginNameEdit(bool rename);
@@ -107,7 +111,8 @@ private:
     More,
     Delay,
     Mute,
-    Invert
+    Invert,
+    BandMenu
   };
 
   std::optional<size_t> HitTest(float x, float y) const;

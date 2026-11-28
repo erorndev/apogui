@@ -760,6 +760,30 @@ void HandleAction(HWND hwnd, const apo::ViewAction &action) {
   case Kind::MoreMenu:
     ShowMoreMenu(hwnd, action.anchor);
     break;
+  case Kind::BandMenu: {
+    using Op = apo::MainView::BulkOp;
+    bool any = !g_view->CurrentBands().empty();
+    UINT state = any ? MF_STRING : MF_STRING | MF_GRAYED;
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::Flatten),
+                L"Flatten all gains");
+    AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::Expand),
+                L"Expand gains by 25%");
+    AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::Compress),
+                L"Compress gains by 20%");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::ShiftUp),
+                L"Shift up 1/3 octave");
+    AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::ShiftDown),
+                L"Shift down 1/3 octave");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::Clear),
+                L"Remove all bands");
+    UINT id = ShowMenu(hwnd, menu, action.anchor);
+    if (id >= 1 && id <= 1 + static_cast<UINT>(Op::Clear))
+      g_view->ApplyBulk(static_cast<Op>(id - 1));
+    break;
+  }
   case Kind::HotkeySet:
   case Kind::HotkeyClear: {
     if (!g_captureTarget)

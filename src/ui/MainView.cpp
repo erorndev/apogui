@@ -46,6 +46,8 @@ constexpr size_t kMaxNameLength = 64;
 constexpr double kMinPreampDb = -30.0;
 constexpr double kMaxPreampDb = 20.0;
 constexpr double kMaxDelayMs = 1000.0;
+constexpr double kExpandFactor = 1.25;
+constexpr double kShiftOctaves = 1.0 / 3.0;
 constexpr wchar_t kChevronGlyph[] = L"";
 constexpr wchar_t kCheckGlyph[] = L"";
 constexpr wchar_t kMoreGlyph[] = L"";
@@ -500,6 +502,45 @@ void MainView::SetDevice(const std::string &device) {
   Refresh();
 }
 
+void MainView::ApplyBulk(BulkOp op) {
+  std::vector<Band> &bands = Bands();
+  if (bands.empty())
+    return;
+  Checkpoint();
+  if (op == BulkOp::Clear) {
+    bands.clear();
+    selected_.reset();
+    hovered_.reset();
+    RebuildRows();
+    Refresh();
+    return;
+  }
+  for (Band &band : bands) {
+    switch (op) {
+    case BulkOp::Flatten:
+      band.gainDb = 0.0;
+      break;
+    case BulkOp::Expand:
+      band.gainDb *= kExpandFactor;
+      break;
+    case BulkOp::Compress:
+      band.gainDb /= kExpandFactor;
+      break;
+    case BulkOp::ShiftUp:
+      band.frequencyHz = ShiftOctaves(band.frequencyHz, kShiftOctaves);
+      break;
+    case BulkOp::ShiftDown:
+      band.frequencyHz = ShiftOctaves(band.frequencyHz, -kShiftOctaves);
+      break;
+    case BulkOp::Clear:
+      break;
+    }
+    band.gainDb = std::clamp(band.gainDb, kMinGainDb, kMaxGainDb);
+    RoundBand(band);
+  }
+  Refresh();
+}
+
 void MainView::SetChannel(const std::string &channel) {
   if (channel == channel_)
     return;
@@ -667,6 +708,9 @@ bool MainView::PressButton(Button button) {
     break;
   case Button::Delay:
     BeginEdit(0, Field::Delay);
+    break;
+  case Button::BandMenu:
+    action_ = ViewAction{ViewAction::Kind::BandMenu, anchor};
     break;
   case Button::Mute:
   case Button::Invert: {
@@ -1052,6 +1096,15 @@ void MainView::DrawBandList(ID2D1DeviceContext *ctx, Text &text) {
   D2D1_RECT_F top = TopHalf(title);
   float right = title.left + kPanelWidth + kRowInset;
   float centerY = (top.top + top.bottom) * 0.5f;
+  D2D1_RECT_F tools =
+      D2D1::RectF(right - kButtonHeight, centerY - kButtonHeight * 0.5f, right,
+                  centerY + kButtonHeight * 0.5f);
+  buttons_.emplace_back(Button::BandMenu, tools);
+  if (hoveredButton_ == Button::BandMenu)
+    ctx->FillRoundedRectangle(D2D1::RoundedRect(tools, 4.0f, 4.0f),
+                              brushes_.Get(ctx, {palette_.label.rgb, 0.08f}));
+  text.Draw(ctx, kMoreGlyph, tools, label, theme::kGlyph);
+  right = tools.left - 2.0f;
   float addWidth = text.Measure(L"Add band", theme::kCaption) +
                    kButtonPadding * 2.0f + 2.0f;
   D2D1_RECT_F add = D2D1::RectF(right - addWidth, centerY - kButtonHeight * 0.5f,
