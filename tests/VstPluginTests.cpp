@@ -3,7 +3,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-TEST_CASE("VST plugin lines quote paths and round-trip") {
+TEST_CASE("VST plugin lines quote paths and round-trip")
+{
   apo::VstPlugin plugin;
   plugin.library = R"(C:\VST Plugins\My "Comp".dll)";
   plugin.params = {{"Input gain", 0.5}, {"Mix", 1.0}};
@@ -17,7 +18,8 @@ TEST_CASE("VST plugin lines quote paths and round-trip") {
   REQUIRE(parsed->params == plugin.params);
 }
 
-TEST_CASE("Chunk plugins write ChunkData") {
+TEST_CASE("Chunk plugins write ChunkData")
+{
   apo::VstPlugin plugin{"C:\\x.dll", "X", "QUJD", {}, true};
   std::string expected = R"(VSTPlugin: Library "C:\x.dll" ChunkData "QUJD")";
   REQUIRE(apo::VstPluginLine(plugin) == expected);
@@ -27,7 +29,8 @@ TEST_CASE("Chunk plugins write ChunkData") {
   REQUIRE(apo::DisplayName(apo::VstPlugin{"D:\\a\\Reverb.dll"}) == "Reverb");
 }
 
-TEST_CASE("Profiles keep plugins and only emit enabled ones") {
+TEST_CASE("Profiles keep plugins and only emit enabled ones")
+{
   apo::Profile profile;
   profile.plugins.push_back({"C:\\a.dll", "A", "QUJD", {}, true});
   profile.plugins.push_back({"C:\\b.dll", "B", "", {{"Drive", 0.25}}, false});

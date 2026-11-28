@@ -2,7 +2,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-TEST_CASE("AutoEQ compressed entries parse") {
+TEST_CASE("AutoEQ compressed entries parse")
+{
   const char *text = "5.1 2\n"
                      "Mcrinacle\n"
                      "Win-ear\n"
@@ -25,7 +26,8 @@ TEST_CASE("AutoEQ compressed entries parse") {
   REQUIRE(eqs[1].bands[0].frequencyHz == 1000.0);
 }
 
-TEST_CASE("AutoEQ online index parses") {
+TEST_CASE("AutoEQ online index parses")
+{
   const char *text =
       "# Index\n\n"
       "- [1MORE Aero (ANC Off)](./HypetheSonics/GRAS%20RA0045%20in-ear/"
@@ -44,7 +46,8 @@ TEST_CASE("AutoEQ online index parses") {
               "1MORE%20ComfoBuds%20Mini%20ParametricEQ.txt");
 }
 
-TEST_CASE("AutoEQ target names are readable") {
+TEST_CASE("AutoEQ target names are readable")
+{
   REQUIRE(apo::AutoEqTargetName("AutoEQCompressedHarman5.txt") == "Harman");
   REQUIRE(apo::AutoEqTargetName("AutoEQCompressedIEFBass5.txt") ==
           "IEF with bass boost");

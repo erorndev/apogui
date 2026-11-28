@@ -6,28 +6,32 @@
 
 namespace fs = std::filesystem;
 
-namespace {
+namespace
+{
 
-fs::path FreshDir(const char *name) {
-  fs::path dir = fs::temp_directory_path() / "apogui-tests" / name;
-  fs::remove_all(dir);
-  return dir;
+  fs::path FreshDir(const char *name)
+  {
+    fs::path dir = fs::temp_directory_path() / "apogui-tests" / name;
+    fs::remove_all(dir);
+    return dir;
+  }
+
+  apo::Profile Sample()
+  {
+    apo::Profile profile;
+    profile.device = "Speakers {00000000-0000-0000-0000-000000000001}";
+    profile.channels.push_back(
+        {"L", {{apo::Band::Type::Peaking, 1000.0, 2.0, 1.0, true}}});
+    profile.preset = "Old";
+    profile.preampDb = -3.0;
+    profile.bands.push_back({apo::Band::Type::Peaking, 100.0, 3.0, 1.0, true});
+    return profile;
+  }
+
 }
 
-apo::Profile Sample() {
-  apo::Profile profile;
-  profile.device = "Speakers {00000000-0000-0000-0000-000000000001}";
-  profile.channels.push_back(
-      {"L", {{apo::Band::Type::Peaking, 1000.0, 2.0, 1.0, true}}});
-  profile.preset = "Old";
-  profile.preampDb = -3.0;
-  profile.bands.push_back({apo::Band::Type::Peaking, 100.0, 3.0, 1.0, true});
-  return profile;
-}
-
-}
-
-TEST_CASE("Preset names reject path characters") {
+TEST_CASE("Preset names reject path characters")
+{
   REQUIRE(apo::IsValidPresetName(L"Valorant soft"));
   REQUIRE_FALSE(apo::IsValidPresetName(L""));
   REQUIRE_FALSE(apo::IsValidPresetName(L"a/b"));
@@ -36,7 +40,8 @@ TEST_CASE("Preset names reject path characters") {
   REQUIRE_FALSE(apo::IsValidPresetName(L"dot."));
 }
 
-TEST_CASE("Presets save only the equalizer and list sorted") {
+TEST_CASE("Presets save only the equalizer and list sorted")
+{
   fs::path dir = FreshDir("presets");
   REQUIRE(apo::SavePreset(dir, L"rock", Sample()));
   REQUIRE(apo::SavePreset(dir, L"Bass", Sample()));
@@ -50,7 +55,8 @@ TEST_CASE("Presets save only the equalizer and list sorted") {
   REQUIRE(loaded->bands == Sample().bands);
 }
 
-TEST_CASE("Presets rename and delete") {
+TEST_CASE("Presets rename and delete")
+{
   fs::path dir = FreshDir("rename");
   REQUIRE(apo::SavePreset(dir, L"a", Sample()));
   REQUIRE(apo::SavePreset(dir, L"b", Sample()));
@@ -60,7 +66,8 @@ TEST_CASE("Presets rename and delete") {
   REQUIRE(apo::ListPresets(dir) == std::vector<std::wstring>{L"c"});
 }
 
-TEST_CASE("Clip-safe preamp offsets the loudest boost") {
+TEST_CASE("Clip-safe preamp offsets the loudest boost")
+{
   apo::Profile profile = Sample();
   profile.channels.clear();
   REQUIRE(apo::ClipSafePreampDb(profile) == -3.0);
@@ -71,7 +78,8 @@ TEST_CASE("Clip-safe preamp offsets the loudest boost") {
   REQUIRE(apo::ClipSafePreampDb(profile) == -6.0);
 }
 
-TEST_CASE("Profile keeps channel, preset and clipping flag") {
+TEST_CASE("Profile keeps channel, preset and clipping flag")
+{
   apo::Profile profile = Sample();
   profile.preventClipping = true;
   auto parsed = apo::ParseProfile(apo::SerializeProfile(profile));
@@ -83,7 +91,8 @@ TEST_CASE("Profile keeps channel, preset and clipping flag") {
   REQUIRE(std::get<std::string>(config.entries.back()) == "Channel: all");
 }
 
-TEST_CASE("Old single-channel profiles migrate to a section") {
+TEST_CASE("Old single-channel profiles migrate to a section")
+{
   auto parsed = apo::ParseProfile("channel: L\n"
                                   "bands:\n"
                                   "  - type: PK\n"
@@ -96,7 +105,8 @@ TEST_CASE("Old single-channel profiles migrate to a section") {
   REQUIRE(parsed->channels[0].channel == "L");
 }
 
-TEST_CASE("A switched-off profile writes no filters") {
+TEST_CASE("A switched-off profile writes no filters")
+{
   apo::Profile profile = Sample();
   profile.enabled = false;
   auto parsed = apo::ParseProfile(apo::SerializeProfile(profile));

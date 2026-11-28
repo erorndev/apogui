@@ -7,7 +7,8 @@
 #include <numbers>
 #include <vector>
 
-TEST_CASE("Spectrum finds a full-scale sine at its frequency") {
+TEST_CASE("Spectrum finds a full-scale sine at its frequency")
+{
   constexpr double kRate = 48000.0;
   apo::Spectrum spectrum(4096);
   std::vector<float> sine(4096);
@@ -29,7 +30,8 @@ TEST_CASE("Spectrum finds a full-scale sine at its frequency") {
   REQUIRE(bands[5] < -60.0f);
 }
 
-TEST_CASE("Silence stays at the floor") {
+TEST_CASE("Silence stays at the floor")
+{
   apo::Spectrum spectrum(1024);
   std::vector<float> bands = spectrum.Bands(48000.0, 10, 20.0, 20000.0);
   for (float db : bands)

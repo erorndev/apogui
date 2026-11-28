@@ -9,24 +9,28 @@
 using apo::Band;
 using Catch::Matchers::WithinAbs;
 
-namespace {
+namespace
+{
 
-constexpr double kRate = 48000.0;
+  constexpr double kRate = 48000.0;
 
-double Db(Band band, double frequencyHz) {
-  return apo::MagnitudeDb(apo::MakeBiquad(band, kRate), frequencyHz, kRate);
+  double Db(Band band, double frequencyHz)
+  {
+    return apo::MagnitudeDb(apo::MakeBiquad(band, kRate), frequencyHz, kRate);
+  }
+
 }
 
-}
-
-TEST_CASE("Peaking filter hits its gain at the center frequency") {
+TEST_CASE("Peaking filter hits its gain at the center frequency")
+{
   Band band{Band::Type::Peaking, 1000.0, 6.0, 1.41, true};
   REQUIRE_THAT(Db(band, 1000.0), WithinAbs(6.0, 1e-9));
   REQUIRE_THAT(Db(band, 20.0), WithinAbs(0.0, 0.05));
   REQUIRE_THAT(Db(band, 20000.0), WithinAbs(0.0, 0.05));
 }
 
-TEST_CASE("Shelves reach half their gain at the corner") {
+TEST_CASE("Shelves reach half their gain at the corner")
+{
   Band low{Band::Type::LowShelf, 1000.0, 8.0, 0.707, true};
   REQUIRE_THAT(Db(low, 1000.0), WithinAbs(4.0, 1e-9));
   REQUIRE_THAT(Db(low, 20.0), WithinAbs(8.0, 0.05));
@@ -38,7 +42,8 @@ TEST_CASE("Shelves reach half their gain at the corner") {
   REQUIRE_THAT(Db(high, 20000.0), WithinAbs(-8.0, 0.1));
 }
 
-TEST_CASE("Pass filters are 20log10(Q) at the cutoff") {
+TEST_CASE("Pass filters are 20log10(Q) at the cutoff")
+{
   const double q = 1.0 / std::sqrt(2.0);
   const double expected = 20.0 * std::log10(q);
 
@@ -51,18 +56,22 @@ TEST_CASE("Pass filters are 20log10(Q) at the cutoff") {
   REQUIRE_THAT(Db(hp, 20000.0), WithinAbs(0.0, 0.01));
 }
 
-TEST_CASE("Response sums preamp and enabled bands only") {
+TEST_CASE("Response sums preamp and enabled bands only")
+{
   apo::ApoConfig config;
   config.entries.emplace_back(apo::Preamp{-3.0});
   config.entries.emplace_back(std::string("Channel: L"));
-  config.entries.emplace_back(Band{Band::Type::Peaking, 1000.0, 6.0, 4.0, true});
-  config.entries.emplace_back(Band{Band::Type::Peaking, 1000.0, 12.0, 4.0, false});
+  config.entries.emplace_back(
+      Band{Band::Type::Peaking, 1000.0, 6.0, 4.0, true});
+  config.entries.emplace_back(
+      Band{Band::Type::Peaking, 1000.0, 12.0, 4.0, false});
 
   REQUIRE_THAT(apo::ResponseDb(config, 1000.0, kRate), WithinAbs(3.0, 1e-9));
   REQUIRE_THAT(apo::ResponseDb(config, 20.0, kRate), WithinAbs(-3.0, 0.01));
 }
 
-TEST_CASE("Notch, band pass and all pass have the expected shape") {
+TEST_CASE("Notch, band pass and all pass have the expected shape")
+{
   Band notch{Band::Type::Notch, 1000.0, 0.0, 5.0, true};
   REQUIRE(Db(notch, 1000.0) < -40.0);
   REQUIRE_THAT(Db(notch, 100.0), WithinAbs(0.0, 0.1));

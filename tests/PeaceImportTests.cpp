@@ -2,32 +2,34 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-namespace {
+namespace
+{
 
-constexpr const char *kPeace = "[Frequencies]\r\n"
-                               "Frequency1=105\r\n"
-                               "Frequency2=250\r\n"
-                               "Frequency3=1000\r\n"
-                               "Frequency5=8000\r\n"
-                               "[Gains]\r\n"
-                               "Gain1=2\r\n"
-                               "Gain5=-1.5\r\n"
-                               "[Qualities]\r\n"
-                               "Quality1=0.7\r\n"
-                               "Quality2=1.5\r\n"
-                               "[Filters]\r\n"
-                               "Filter1=14\r\n"
-                               "Filter5=15\r\n"
-                               "[Disabled]\r\n"
-                               "Disabled3=1\r\n"
-                               "[General]\r\n"
-                               "PreAmp=-4.5\r\n"
-                               "[Gains2]\r\n"
-                               "Gain1=0\r\n";
+  constexpr const char *kPeace = "[Frequencies]\r\n"
+                                 "Frequency1=105\r\n"
+                                 "Frequency2=250\r\n"
+                                 "Frequency3=1000\r\n"
+                                 "Frequency5=8000\r\n"
+                                 "[Gains]\r\n"
+                                 "Gain1=2\r\n"
+                                 "Gain5=-1.5\r\n"
+                                 "[Qualities]\r\n"
+                                 "Quality1=0.7\r\n"
+                                 "Quality2=1.5\r\n"
+                                 "[Filters]\r\n"
+                                 "Filter1=14\r\n"
+                                 "Filter5=15\r\n"
+                                 "[Disabled]\r\n"
+                                 "Disabled3=1\r\n"
+                                 "[General]\r\n"
+                                 "PreAmp=-4.5\r\n"
+                                 "[Gains2]\r\n"
+                                 "Gain1=0\r\n";
 
 }
 
-TEST_CASE("Peace presets import bands, types and preamp") {
+TEST_CASE("Peace presets import bands, types and preamp")
+{
   apo::ImportResult result = apo::ImportPeace(kPeace);
   REQUIRE(result.unsupported.empty());
   REQUIRE(result.profile.preampDb == -4.5);
@@ -46,7 +48,8 @@ TEST_CASE("Peace presets import bands, types and preamp") {
   REQUIRE(result.profile.bands[2].q == 1.0);
 }
 
-TEST_CASE("Peace import flags what it can't represent") {
+TEST_CASE("Peace import flags what it can't represent")
+{
   apo::ImportResult result = apo::ImportPeace("[Frequencies]\r\n"
                                               "Frequency1=100\r\n"
                                               "[Filters]\r\n"
@@ -57,7 +60,8 @@ TEST_CASE("Peace import flags what it can't represent") {
   REQUIRE(result.unsupported.size() == 2);
 }
 
-TEST_CASE("Peace speaker gains become channel sections") {
+TEST_CASE("Peace speaker gains become channel sections")
+{
   apo::ImportResult result = apo::ImportPeace("[Frequencies]\r\n"
                                               "Frequency1=100\r\n"
                                               "Frequency2=1000\r\n"

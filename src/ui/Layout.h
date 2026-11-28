@@ -5,15 +5,16 @@
 
 #include <memory>
 
-namespace apo {
+namespace apo
+{
 
-struct YogaNodeDeleter {
-  void operator()(YGNodeRef node) const { YGNodeFreeRecursive(node); }
-};
+  struct YogaNodeDeleter {
+    void operator()(YGNodeRef node) const { YGNodeFreeRecursive(node); }
+  };
 
-using YogaTree = std::unique_ptr<YGNode, YogaNodeDeleter>;
+  using YogaTree = std::unique_ptr<YGNode, YogaNodeDeleter>;
 
-YGNodeRef AddChild(YGNodeRef parent);
-D2D1_RECT_F AbsoluteRect(YGNodeRef node);
+  YGNodeRef AddChild(YGNodeRef parent);
+  D2D1_RECT_F AbsoluteRect(YGNodeRef node);
 
 }

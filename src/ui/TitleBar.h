@@ -6,24 +6,26 @@
 
 #include <d2d1_1.h>
 
-namespace apo {
+namespace apo
+{
 
-enum class CaptionButton { None, Minimize, Maximize, Close };
+  enum class CaptionButton { None, Minimize, Maximize, Close };
 
-class TitleBar {
-public:
-  CaptionButton ButtonAt(float x, float y, float width) const;
-  bool SetHovered(CaptionButton button);
-  bool SetPressed(CaptionButton button);
-  CaptionButton Pressed() const { return pressed_; }
+  class TitleBar
+  {
+  public:
+    CaptionButton ButtonAt(float x, float y, float width) const;
+    bool SetHovered(CaptionButton button);
+    bool SetPressed(CaptionButton button);
+    CaptionButton Pressed() const { return pressed_; }
 
-  void Draw(ID2D1DeviceContext *ctx, Text &text, const Palette &palette,
-            float width, bool maximized, bool active);
+    void Draw(ID2D1DeviceContext *ctx, Text &text, const Palette &palette,
+              float width, bool maximized, bool active);
 
-private:
-  Brushes brushes_;
-  CaptionButton hovered_ = CaptionButton::None;
-  CaptionButton pressed_ = CaptionButton::None;
-};
+  private:
+    Brushes brushes_;
+    CaptionButton hovered_ = CaptionButton::None;
+    CaptionButton pressed_ = CaptionButton::None;
+  };
 
 }

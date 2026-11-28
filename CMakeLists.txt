@@ -53,16 +53,22 @@ add_library(apo_core
   src/core/Presets.h
   src/core/Profile.h
   src/core/Settings.cpp
+  src/core/StringUtil.cpp
+  src/core/StringUtil.h
   src/core/Settings.h
   src/core/Tone.cpp
   src/core/Tone.h
   src/core/TextFile.cpp
   src/core/TextFile.h
+  src/core/Utf8.cpp
+  src/core/Utf8.h
   src/core/Update.cpp
   src/core/Update.h
   src/core/VstPlugin.cpp
   src/core/VstPlugin.h
   src/core/ValueParse.cpp
+  src/core/YamlUtil.cpp
+  src/core/YamlUtil.h
   src/core/ValueParse.h
   src/dsp/Biquad.cpp
   src/dsp/Biquad.h
@@ -78,16 +84,32 @@ target_compile_definitions(apo_core PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN
 add_executable(ApoGUI WIN32
   src/ApoGUI.rc
   src/Main.cpp
+  src/app/AboutWindow.cpp
+  src/app/App.cpp
+  src/app/App.h
+  src/app/DeviceWatcher.cpp
+  src/app/HeadphonePicker.cpp
+  src/app/Menus.cpp
+  src/app/PluginEditing.cpp
+  src/app/Preferences.cpp
+  src/app/Updater.cpp
   src/ui/Appearance.cpp
   src/ui/Appearance.h
   src/ui/Brushes.cpp
   src/ui/Brushes.h
+  src/ui/Gdi.cpp
+  src/ui/Gdi.h
   src/ui/Layout.cpp
   src/ui/Layout.h
   src/ui/LoopbackCapture.cpp
   src/ui/LoopbackCapture.h
+  src/ui/Channels.h
   src/ui/MainView.cpp
   src/ui/MainView.h
+  src/ui/MainViewDraw.cpp
+  src/ui/MainViewEditor.cpp
+  src/ui/MainViewInput.cpp
+  src/ui/MainViewShared.h
   src/ui/PopupMenu.cpp
   src/ui/PopupMenu.h
   src/ui/Renderer.cpp

@@ -7,29 +7,33 @@
 
 namespace fs = std::filesystem;
 
-namespace {
+namespace
+{
 
-constexpr const char *kPeace =
-    "Device: Speakers {00000000-0000-0000-0000-000000000001}\r\n"
-    "Channel: all\r\n"
-    "Preamp: -6 dB\r\n"
-    "Filter 1: ON LSC Fc 105 Hz Gain 2 dB Q 0.7\r\n"
-    "Filter 3: ON PK Fc 79.1 Hz Gain -1.6 dB Q 1.59\r\n";
+  constexpr const char *kPeace =
+      "Device: Speakers {00000000-0000-0000-0000-000000000001}\r\n"
+      "Channel: all\r\n"
+      "Preamp: -6 dB\r\n"
+      "Filter 1: ON LSC Fc 105 Hz Gain 2 dB Q 0.7\r\n"
+      "Filter 3: ON PK Fc 79.1 Hz Gain -1.6 dB Q 1.59\r\n";
 
-fs::path FreshDir(const char *name) {
-  fs::path dir = fs::temp_directory_path() / "apogui_tests" / name;
-  fs::remove_all(dir);
-  fs::create_directories(dir);
-  return dir;
+  fs::path FreshDir(const char *name)
+  {
+    fs::path dir = fs::temp_directory_path() / "apogui_tests" / name;
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    return dir;
+  }
+
+  void Write(const fs::path &path, const char *text)
+  {
+    REQUIRE(apo::WriteTextFileAtomic(path, text));
+  }
+
 }
 
-void Write(const fs::path &path, const char *text) {
-  REQUIRE(apo::WriteTextFileAtomic(path, text));
-}
-
-}
-
-TEST_CASE("Includes are followed relative to the including file") {
+TEST_CASE("Includes are followed relative to the including file")
+{
   fs::path dir = FreshDir("resolve");
   Write(dir / "config.txt", "Include: peace.txt\r\n");
   Write(dir / "peace.txt", kPeace);
@@ -38,7 +42,8 @@ TEST_CASE("Includes are followed relative to the including file") {
   REQUIRE(resolved.entries.size() == 5);
 }
 
-TEST_CASE("Import collects device, preamp and bands") {
+TEST_CASE("Import collects device, preamp and bands")
+{
   fs::path dir = FreshDir("import");
   Write(dir / "config.txt", "Include: peace.txt\r\n");
   Write(dir / "peace.txt", kPeace);
@@ -52,7 +57,8 @@ TEST_CASE("Import collects device, preamp and bands") {
   REQUIRE(result.profile.bands.size() == 2);
 }
 
-TEST_CASE("Import flags lines it can't represent") {
+TEST_CASE("Import flags lines it can't represent")
+{
   apo::ApoConfig config =
       apo::ParseConfig("Filter 1: ON PK Fc 100 Hz Gain 1 dB Q 1\r\n"
                        "Channel: L\r\n"
@@ -64,7 +70,8 @@ TEST_CASE("Import flags lines it can't represent") {
   REQUIRE(result.unsupported.size() == 2);
 }
 
-TEST_CASE("Detects when config.txt stops including apogui.txt") {
+TEST_CASE("Detects when config.txt stops including apogui.txt")
+{
   fs::path dir = FreshDir("uses");
   Write(dir / "config.txt", "Include: peace.txt\r\n");
   REQUIRE_FALSE(apo::UsesApoGui(dir));
@@ -76,7 +83,8 @@ TEST_CASE("Detects when config.txt stops including apogui.txt") {
   REQUIRE(apo::UsesApoGui(dir));
 }
 
-TEST_CASE("Import takes a leading channel") {
+TEST_CASE("Import takes a leading channel")
+{
   apo::ApoConfig config =
       apo::ParseConfig("Channel: L R\r\n"
                        "Filter 1: ON PK Fc 100 Hz Gain 1 dB Q 1\r\n");
@@ -88,7 +96,8 @@ TEST_CASE("Import takes a leading channel") {
   REQUIRE(result.profile.channels[0].bands.size() == 1);
 }
 
-TEST_CASE("Delay, mute and invert round-trip through APO text") {
+TEST_CASE("Delay, mute and invert round-trip through APO text")
+{
   apo::Profile profile;
   profile.channels.push_back({"SUB", {}, 12.5, false, false});
   profile.channels.push_back({"RL RR", {}, 0.0, true, false});
@@ -107,7 +116,8 @@ TEST_CASE("Delay, mute and invert round-trip through APO text") {
   REQUIRE(parsed->channels == profile.channels);
 }
 
-TEST_CASE("Import splits channel sections") {
+TEST_CASE("Import splits channel sections")
+{
   apo::ApoConfig config =
       apo::ParseConfig("Filter 1: ON PK Fc 100 Hz Gain 1 dB Q 1\r\n"
                        "Channel: L\r\n"
@@ -124,7 +134,8 @@ TEST_CASE("Import splits channel sections") {
   REQUIRE(result.profile.channels[1].bands[0].gainDb == 3.0);
 }
 
-TEST_CASE("First-time setup imports, backs up and switches config.txt") {
+TEST_CASE("First-time setup imports, backs up and switches config.txt")
+{
   fs::path dir = FreshDir("setup");
   Write(dir / "config.txt", "Include: peace.txt\r\n");
   Write(dir / "peace.txt", kPeace);
@@ -145,18 +156,21 @@ TEST_CASE("First-time setup imports, backs up and switches config.txt") {
   REQUIRE(exported.profile == *profile);
 }
 
-TEST_CASE("First-time setup changes nothing when import is incomplete") {
+TEST_CASE("First-time setup changes nothing when import is incomplete")
+{
   fs::path dir = FreshDir("blocked");
   Write(dir / "config.txt", "GraphicEQ: 25 0; 40 1\r\n");
 
   auto error = apo::RunFirstTimeSetup(dir);
   REQUIRE(error);
-  REQUIRE(*apo::ReadTextFile(dir / "config.txt") == "GraphicEQ: 25 0; 40 1\r\n");
+  REQUIRE(*apo::ReadTextFile(dir / "config.txt") ==
+          "GraphicEQ: 25 0; 40 1\r\n");
   REQUIRE_FALSE(fs::exists(dir / "apogui.yaml"));
   REQUIRE_FALSE(fs::exists(dir / "config.txt.apogui-backup"));
 }
 
-TEST_CASE("An existing backup is never overwritten") {
+TEST_CASE("An existing backup is never overwritten")
+{
   fs::path dir = FreshDir("backup");
   Write(dir / "config.txt", "Include: peace.txt\r\n");
   Write(dir / "peace.txt", kPeace);

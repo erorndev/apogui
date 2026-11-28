@@ -3,8 +3,9 @@
 #include <filesystem>
 #include <optional>
 
-namespace apo {
+namespace apo
+{
 
-std::optional<std::filesystem::path> FindConfigDirectory();
+  std::optional<std::filesystem::path> FindConfigDirectory();
 
 }

@@ -5,9 +5,10 @@
 #include <filesystem>
 #include <string_view>
 
-namespace apo {
+namespace apo
+{
 
-ImportResult ImportPeace(std::string_view ini);
-ImportResult ImportFile(const std::filesystem::path &path);
+  ImportResult ImportPeace(std::string_view ini);
+  ImportResult ImportFile(const std::filesystem::path &path);
 
 }

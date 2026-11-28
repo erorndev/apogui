@@ -9,16 +9,18 @@
 #include <map>
 #include <utility>
 
-namespace apo {
+namespace apo
+{
 
-class Brushes {
-public:
-  ID2D1SolidColorBrush *Get(ID2D1DeviceContext *ctx, Color color);
+  class Brushes
+  {
+  public:
+    ID2D1SolidColorBrush *Get(ID2D1DeviceContext *ctx, Color color);
 
-private:
-  std::map<std::pair<uint32_t, float>,
-           Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>>
-      cache_;
-};
+  private:
+    std::map<std::pair<uint32_t, float>,
+             Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>>
+        cache_;
+  };
 
 }

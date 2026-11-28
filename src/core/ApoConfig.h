@@ -7,23 +7,24 @@
 #include <variant>
 #include <vector>
 
-namespace apo {
+namespace apo
+{
 
-struct Preamp {
-  double gainDb = 0.0;
+  struct Preamp {
+    double gainDb = 0.0;
 
-  bool operator==(const Preamp &) const = default;
-};
+    bool operator==(const Preamp &) const = default;
+  };
 
-using ConfigEntry = std::variant<Preamp, Band, std::string>;
+  using ConfigEntry = std::variant<Preamp, Band, std::string>;
 
-struct ApoConfig {
-  std::vector<ConfigEntry> entries;
+  struct ApoConfig {
+    std::vector<ConfigEntry> entries;
 
-  bool operator==(const ApoConfig &) const = default;
-};
+    bool operator==(const ApoConfig &) const = default;
+  };
 
-ApoConfig ParseConfig(std::string_view text);
-std::string SerializeConfig(const ApoConfig &config);
+  ApoConfig ParseConfig(std::string_view text);
+  std::string SerializeConfig(const ApoConfig &config);
 
 }

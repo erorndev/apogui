@@ -5,7 +5,8 @@
 using apo::Band;
 using apo::EqDocument;
 
-TEST_CASE("Undo and redo restore whole profiles") {
+TEST_CASE("Undo and redo restore whole profiles")
+{
   EqDocument doc{apo::Profile{}};
   size_t index = doc.AddBand(1000.0);
   REQUIRE(index == 0);
@@ -20,14 +21,16 @@ TEST_CASE("Undo and redo restore whole profiles") {
   REQUIRE(doc.Bands().size() == 1);
 }
 
-TEST_CASE("Dropping a checkpoint leaves no undo step") {
+TEST_CASE("Dropping a checkpoint leaves no undo step")
+{
   EqDocument doc{apo::Profile{}};
   doc.Checkpoint();
   doc.DropCheckpoint();
   REQUIRE_FALSE(doc.Undo());
 }
 
-TEST_CASE("Channel sections are created on demand") {
+TEST_CASE("Channel sections are created on demand")
+{
   EqDocument doc{apo::Profile{}};
   doc.SetChannel("L");
   REQUIRE(doc.Bands().empty());
@@ -36,7 +39,8 @@ TEST_CASE("Channel sections are created on demand") {
   REQUIRE(apo::FindChannel(doc.Current(), "L")->bands.size() == 1);
 }
 
-TEST_CASE("Bulk edits clamp, round and build a graphic EQ") {
+TEST_CASE("Bulk edits clamp, round and build a graphic EQ")
+{
   apo::Profile profile;
   profile.bands.push_back(Band{Band::Type::Peaking, 1000.0, 18.0, 1.0, true});
   EqDocument doc{profile};
@@ -51,7 +55,8 @@ TEST_CASE("Bulk edits clamp, round and build a graphic EQ") {
   REQUIRE(doc.Bands().empty());
 }
 
-TEST_CASE("Replacing the equalizer keeps device, crossfeed and plugins") {
+TEST_CASE("Replacing the equalizer keeps device, crossfeed and plugins")
+{
   apo::Profile profile;
   profile.device = "Speakers";
   profile.crossfeed = 2;
@@ -66,7 +71,8 @@ TEST_CASE("Replacing the equalizer keeps device, crossfeed and plugins") {
   REQUIRE(doc.Bands().size() == 1);
 }
 
-TEST_CASE("Unchanged settings don't add undo steps") {
+TEST_CASE("Unchanged settings don't add undo steps")
+{
   EqDocument doc{apo::Profile{}};
   REQUIRE_FALSE(doc.SetCrossfeed(0));
   REQUIRE_FALSE(doc.SetPlugins({}));

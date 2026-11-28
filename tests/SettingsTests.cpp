@@ -2,7 +2,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-TEST_CASE("Settings round-trip hotkeys") {
+TEST_CASE("Settings round-trip hotkeys")
+{
   apo::Settings settings;
   settings.power = apo::Hotkey{3, 0x45, {}};
   settings.showSpectrum = false;
@@ -14,7 +15,8 @@ TEST_CASE("Settings round-trip hotkeys") {
   REQUIRE(*parsed == settings);
 }
 
-TEST_CASE("Preset hotkeys follow renames and removals") {
+TEST_CASE("Preset hotkeys follow renames and removals")
+{
   apo::Settings settings;
   apo::SetPresetHotkey(settings, "a", apo::Hotkey{2, 0x31, {}});
   apo::RenamePresetHotkey(settings, "a", "b");
@@ -24,7 +26,8 @@ TEST_CASE("Preset hotkeys follow renames and removals") {
   REQUIRE(settings.presets.empty());
 }
 
-TEST_CASE("Empty or broken settings fall back") {
+TEST_CASE("Empty or broken settings fall back")
+{
   REQUIRE(apo::ParseSettings("") == apo::Settings{});
   REQUIRE_FALSE(apo::ParseSettings("power_hotkey: 3"));
 }

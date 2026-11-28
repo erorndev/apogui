@@ -1,37 +1,40 @@
 #pragma once
 
+#include <optional>
 #include <string_view>
 
-namespace apo {
+namespace apo
+{
 
-struct Band {
-  enum class Type {
-    Peaking,
-    LowShelf,
-    HighShelf,
-    LowPass,
-    HighPass,
-    Notch,
-    BandPass,
-    AllPass
+  struct Band {
+    enum class Type {
+      Peaking,
+      LowShelf,
+      HighShelf,
+      LowPass,
+      HighPass,
+      Notch,
+      BandPass,
+      AllPass
+    };
+
+    Type type = Type::Peaking;
+    double frequencyHz = 1000.0;
+    double gainDb = 0.0;
+    double q = 0.707;
+    bool enabled = true;
+
+    bool operator==(const Band &) const = default;
   };
 
-  Type type = Type::Peaking;
-  double frequencyHz = 1000.0;
-  double gainDb = 0.0;
-  double q = 0.707;
-  bool enabled = true;
+  inline constexpr Band::Type kBandTypes[] = {
+      Band::Type::Peaking,  Band::Type::LowShelf, Band::Type::HighShelf,
+      Band::Type::LowPass,  Band::Type::HighPass, Band::Type::Notch,
+      Band::Type::BandPass, Band::Type::AllPass,
+  };
 
-  bool operator==(const Band &) const = default;
-};
-
-inline constexpr Band::Type kBandTypes[] = {
-    Band::Type::Peaking, Band::Type::LowShelf, Band::Type::HighShelf,
-    Band::Type::LowPass, Band::Type::HighPass,  Band::Type::Notch,
-    Band::Type::BandPass, Band::Type::AllPass,
-};
-
-std::string_view TypeCode(Band::Type type);
-bool HasGain(Band::Type type);
+  std::string_view TypeCode(Band::Type type);
+  std::optional<Band::Type> TypeFromCode(std::string_view code);
+  bool HasGain(Band::Type type);
 
 }

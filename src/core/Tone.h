@@ -4,14 +4,15 @@
 
 #include <vector>
 
-namespace apo {
+namespace apo
+{
 
-enum class Tone { Bass, Vocals, Treble };
+  enum class Tone { Bass, Vocals, Treble };
 
-inline constexpr double kToneStepDb = 1.5;
+  inline constexpr double kToneStepDb = 1.5;
 
-Band ToneBand(Tone tone);
-double ToneGain(const std::vector<Band> &bands, Tone tone);
-void AdjustTone(std::vector<Band> &bands, Tone tone, double deltaDb);
+  Band ToneBand(Tone tone);
+  double ToneGain(const std::vector<Band> &bands, Tone tone);
+  void AdjustTone(std::vector<Band> &bands, Tone tone, double deltaDb);
 
 }

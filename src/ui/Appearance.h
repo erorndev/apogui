@@ -4,10 +4,11 @@
 
 #include <windows.h>
 
-namespace apo {
+namespace apo
+{
 
-void AllowDarkMenus();
-Palette SystemPalette();
-void ApplyWindowAppearance(HWND hwnd, const Palette &palette);
+  void AllowDarkMenus();
+  Palette SystemPalette();
+  void ApplyWindowAppearance(HWND hwnd, const Palette &palette);
 
 }

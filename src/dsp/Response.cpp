@@ -3,39 +3,56 @@
 #include "dsp/Biquad.h"
 
 #include <cmath>
+#include <numbers>
 
-namespace apo {
+namespace apo
+{
+  namespace
+  {
 
-double ResponseDb(const ApoConfig &config, double frequencyHz,
-                  double sampleRate) {
-  double total = 0.0;
-  for (const ConfigEntry &entry : config.entries) {
-    if (const auto *preamp = std::get_if<Preamp>(&entry)) {
-      total += preamp->gainDb;
-    } else if (const auto *band = std::get_if<Band>(&entry)) {
-      if (band->enabled)
-        total += MagnitudeDb(MakeBiquad(*band, sampleRate), frequencyHz,
-                             sampleRate);
+    template <typename Measure>
+    double SumEnabledBands(const ApoConfig &config, double sampleRate,
+                           Measure measure)
+    {
+      double total = 0.0;
+      for (const ConfigEntry &entry : config.entries) {
+        const auto *band = std::get_if<Band>(&entry);
+        if (band && band->enabled)
+          total += measure(MakeBiquad(*band, sampleRate));
+      }
+      return total;
     }
-  }
-  return total;
-}
 
-double PhaseDegrees(const ApoConfig &config, double frequencyHz,
-                    double sampleRate) {
-  double total = 0.0;
-  for (const ConfigEntry &entry : config.entries) {
-    if (const auto *band = std::get_if<Band>(&entry)) {
-      if (band->enabled)
-        total += PhaseRadians(MakeBiquad(*band, sampleRate), frequencyHz,
-                              sampleRate);
+    double WrapDegrees(double degrees)
+    {
+      degrees = std::fmod(degrees + 180.0, 360.0);
+      if (degrees < 0.0)
+        degrees += 360.0;
+      return degrees - 180.0;
     }
+
   }
-  double degrees = total * 180.0 / 3.14159265358979323846;
-  degrees = std::fmod(degrees + 180.0, 360.0);
-  if (degrees < 0.0)
-    degrees += 360.0;
-  return degrees - 180.0;
-}
+
+  double ResponseDb(const ApoConfig &config, double frequencyHz,
+                    double sampleRate)
+  {
+    double preamp = 0.0;
+    for (const ConfigEntry &entry : config.entries) {
+      if (const auto *gain = std::get_if<Preamp>(&entry))
+        preamp += gain->gainDb;
+    }
+    return preamp + SumEnabledBands(config, sampleRate, [&](const Biquad &b) {
+             return MagnitudeDb(b, frequencyHz, sampleRate);
+           });
+  }
+
+  double PhaseDegrees(const ApoConfig &config, double frequencyHz,
+                      double sampleRate)
+  {
+    double radians = SumEnabledBands(config, sampleRate, [&](const Biquad &b) {
+      return PhaseRadians(b, frequencyHz, sampleRate);
+    });
+    return WrapDegrees(radians * 180.0 / std::numbers::pi);
+  }
 
 }

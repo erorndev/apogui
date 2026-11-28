@@ -5,9 +5,10 @@
 #include <filesystem>
 #include <optional>
 
-namespace apo {
+namespace apo
+{
 
-std::optional<ApoConfig> LoadConfig(const std::filesystem::path &path);
-bool SaveConfig(const std::filesystem::path &path, const ApoConfig &config);
+  std::optional<ApoConfig> LoadConfig(const std::filesystem::path &path);
+  bool SaveConfig(const std::filesystem::path &path, const ApoConfig &config);
 
 }
