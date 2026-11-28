@@ -189,6 +189,14 @@ std::optional<Profile> ParseProfile(std::string_view yaml) {
       *target = *value;
     }
 
+    ryml::ConstNodeRef crossfeed = root.find_child("crossfeed");
+    if (crossfeed.readable()) {
+      auto value = ReadDouble(crossfeed);
+      if (!value || *value < 0.0 || *value > std::size(kCrossfeedLevels))
+        return std::nullopt;
+      profile.crossfeed = static_cast<int>(*value);
+    }
+
     ryml::ConstNodeRef preamp = root.find_child("preamp");
     if (preamp.readable()) {
       auto value = ReadDouble(preamp);
@@ -257,6 +265,8 @@ std::string SerializeProfile(const Profile &profile) {
     root["prevent_clipping"].set_val("true");
   if (!profile.enabled)
     root["enabled"].set_val("false");
+  if (profile.crossfeed > 0)
+    root["crossfeed"].set_val(Arena(tree, std::format("{}", profile.crossfeed)));
   root["preamp"].set_val(Arena(tree, std::format("{}", profile.preampDb)));
   WriteBands(tree, root["bands"], profile.bands);
 
@@ -323,7 +333,29 @@ ApoConfig ToApoConfig(const Profile &profile) {
           "Copy: " + code + "=" + (eq.mute ? std::string("0") : "-1*" + code));
     }
   }
+  if (const CrossfeedLevel *level = FindCrossfeed(profile.crossfeed)) {
+    double cross = std::pow(10.0, -level->feedDb / 20.0);
+    double direct = 1.0 / (1.0 + cross);
+    cross *= direct;
+    config.entries.emplace_back(std::string("Channel: all"));
+    config.entries.emplace_back(std::string("Copy: XFL=L XFR=R"));
+    config.entries.emplace_back(std::string("Channel: XFL XFR"));
+    config.entries.emplace_back(
+        Band{Band::Type::LowPass, level->cutoffHz, 0.0, 0.5, true});
+    config.entries.emplace_back(
+        std::format("Delay: {} ms", level->delayMs));
+    config.entries.emplace_back(std::string("Channel: all"));
+    config.entries.emplace_back(
+        std::format("Copy: L={:.4f}*L+{:.4f}*XFR R={:.4f}*R+{:.4f}*XFL", direct,
+                    cross, direct, cross));
+  }
   return config;
+}
+
+const CrossfeedLevel *FindCrossfeed(int level) {
+  if (level < 1 || level > static_cast<int>(std::size(kCrossfeedLevels)))
+    return nullptr;
+  return &kCrossfeedLevels[level - 1];
 }
 
 ApoConfig ResponseConfig(const Profile &profile, const std::string &channel) {
@@ -349,6 +381,7 @@ Profile EqualizerOnly(Profile profile) {
   profile.device.clear();
   profile.preset.clear();
   profile.enabled = true;
+  profile.crossfeed = 0;
   std::erase_if(profile.channels,
                 [](const ChannelEq &eq) { return eq.Empty(); });
   return profile;

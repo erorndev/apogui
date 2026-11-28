@@ -76,6 +76,7 @@ public:
   enum class Status { Running, Off, Problem };
   bool SetStatus(Status status, std::wstring text);
   void SetEnabled(bool enabled);
+  void SetCrossfeed(int level);
   void BeginHotkeyCapture(std::wstring target);
   bool CapturingHotkey() const { return capture_.has_value(); }
   bool OnHotkeyKey(UINT key, uint32_t modifiers);

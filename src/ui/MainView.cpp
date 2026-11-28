@@ -517,9 +517,18 @@ void MainView::SetEnabled(bool enabled) {
   Refresh();
 }
 
+void MainView::SetCrossfeed(int level) {
+  if (profile_.crossfeed == level)
+    return;
+  Checkpoint();
+  profile_.crossfeed = level;
+  Refresh();
+}
+
 void MainView::ReplaceEqualizer(Profile next) {
   Checkpoint();
   next.device = profile_.device;
+  next.crossfeed = profile_.crossfeed;
   profile_ = std::move(next);
   editor_.reset();
   drag_.reset();

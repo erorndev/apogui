@@ -24,12 +24,26 @@ struct ChannelEq {
   bool operator==(const ChannelEq &) const = default;
 };
 
+struct CrossfeedLevel {
+  const wchar_t *name;
+  double cutoffHz;
+  double feedDb;
+  double delayMs;
+};
+
+inline constexpr CrossfeedLevel kCrossfeedLevels[] = {
+    {L"Subtle", 700.0, 9.5, 0.26},
+    {L"Natural", 700.0, 6.0, 0.30},
+    {L"Strong", 650.0, 4.5, 0.32},
+};
+
 struct Profile {
   std::string device;
   std::string preset;
   double preampDb = 0.0;
   bool preventClipping = false;
   bool enabled = true;
+  int crossfeed = 0;
   std::vector<Band> bands;
   std::vector<ChannelEq> channels;
 
@@ -46,6 +60,7 @@ std::string SerializeProfile(const Profile &profile);
 ApoConfig ToApoConfig(const Profile &profile);
 double ClipSafePreampDb(const Profile &profile);
 Profile EqualizerOnly(Profile profile);
+const CrossfeedLevel *FindCrossfeed(int level);
 
 std::optional<Profile> LoadProfile(const std::filesystem::path &path);
 bool SaveProfile(const std::filesystem::path &path, const Profile &profile);

@@ -24,6 +24,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <commctrl.h>
 #include <uxtheme.h>
 #include <windowsx.h>
 #include <wrl/client.h>
@@ -1260,7 +1261,38 @@ enum MoreCommand : UINT {
   kMoreSpectrum,
   kMorePhase,
   kMoreExit,
+  kMoreAbout,
+  kMoreCrossfeedFirst = 50,
 };
+
+HRESULT CALLBACK AboutCallback(HWND, UINT msg, WPARAM, LPARAM lp, LONG_PTR) {
+  if (msg == TDN_HYPERLINK_CLICKED)
+    ShellExecuteW(nullptr, L"open", reinterpret_cast<LPCWSTR>(lp), nullptr,
+                  nullptr, SW_SHOWNORMAL);
+  return S_OK;
+}
+
+void ShowAbout(HWND hwnd) {
+  std::wstring title = L"ApoGUI " APOGUI_VERSION_W;
+  TASKDIALOGCONFIG config{sizeof(config)};
+  config.hwndParent = hwnd;
+  config.hInstance = GetModuleHandleW(nullptr);
+  config.dwFlags = TDF_ENABLE_HYPERLINKS | TDF_ALLOW_DIALOG_CANCELLATION |
+                   TDF_POSITION_RELATIVE_TO_WINDOW;
+  config.pszWindowTitle = L"About ApoGUI";
+  config.pszMainIcon = MAKEINTRESOURCEW(1);
+  config.pszMainInstruction = title.c_str();
+  config.pszContent =
+      L"A modern interface for Equalizer APO.\n\n"
+      L"<a href=\"https://github.com/erorndev/apogui\">github.com/erorndev/"
+      L"apogui</a>\n\n"
+      L"Audio processing by <a href=\"https://sourceforge.net/projects/"
+      L"equalizerapo/\">Equalizer APO</a>. Headphone data from <a "
+      L"href=\"https://github.com/jaakkopasanen/AutoEq\">AutoEQ</a>.";
+  config.dwCommonButtons = TDCBF_OK_BUTTON;
+  config.pfCallback = AboutCallback;
+  TaskDialogIndirect(&config, nullptr, nullptr, nullptr);
+}
 
 void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   HMENU menu = CreatePopupMenu();
@@ -1274,7 +1306,18 @@ void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
               kMoreSpectrum, L"Show live spectrum");
   AppendMenuW(menu, MF_STRING | (g_settings.showPhase ? MF_CHECKED : 0),
               kMorePhase, L"Show phase response");
+  HMENU crossfeed = CreatePopupMenu();
+  int level = g_view->GetProfile().crossfeed;
+  AppendMenuW(crossfeed, MF_STRING | (level == 0 ? MF_CHECKED : 0),
+              kMoreCrossfeedFirst, L"Off");
+  for (int i = 0; i < static_cast<int>(std::size(apo::kCrossfeedLevels)); ++i)
+    AppendMenuW(crossfeed, MF_STRING | (level == i + 1 ? MF_CHECKED : 0),
+                kMoreCrossfeedFirst + i + 1, apo::kCrossfeedLevels[i].name);
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(crossfeed),
+              L"Headphone crossfeed");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kMoreAbout, L"About ApoGUI");
   AppendMenuW(menu, MF_STRING, kMoreExit, L"Exit ApoGUI");
 
   D2D1_RECT_F left = anchor;
@@ -1302,7 +1345,13 @@ void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
     g_quitting = true;
     PostMessageW(hwnd, WM_CLOSE, 0, 0);
     break;
+  case kMoreAbout:
+    ShowAbout(hwnd);
+    break;
   default:
+    if (id >= kMoreCrossfeedFirst &&
+        id <= kMoreCrossfeedFirst + std::size(apo::kCrossfeedLevels))
+      g_view->SetCrossfeed(static_cast<int>(id - kMoreCrossfeedFirst));
     break;
   }
 }

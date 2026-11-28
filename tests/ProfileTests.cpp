@@ -1,4 +1,25 @@
+#include "core/Profile.h"
+
 #include <catch2/catch_test_macros.hpp>
+
+TEST_CASE("Crossfeed round-trips and writes a filtered cross path") {
+  apo::Profile profile;
+  profile.crossfeed = 2;
+  auto parsed = apo::ParseProfile(apo::SerializeProfile(profile));
+  REQUIRE(parsed);
+  REQUIRE(parsed->crossfeed == 2);
+  std::vector<std::string> raw;
+  bool lowPass = false;
+  for (const auto &entry : apo::ToApoConfig(profile).entries) {
+    if (const auto *line = std::get_if<std::string>(&entry))
+      raw.push_back(*line);
+    if (const auto *band = std::get_if<apo::Band>(&entry))
+      lowPass |= band->type == apo::Band::Type::LowPass;
+  }
+  REQUIRE(lowPass);
+  REQUIRE(raw.back().starts_with("Copy: L="));
+  REQUIRE(apo::EqualizerOnly(profile).crossfeed == 0);
+}
 
 #include "core/Profile.h"
 
