@@ -1371,6 +1371,7 @@ enum MoreCommand : UINT {
   kMoreExit,
   kMoreAbout,
   kMoreUpdate,
+  kMorePeace,
   kMoreCrossfeedFirst = 50,
 };
 
@@ -1405,16 +1406,6 @@ void ShowAbout(HWND hwnd) {
 
 void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   HMENU menu = CreatePopupMenu();
-  AppendMenuW(menu, MF_STRING | (StartsWithWindows() ? MF_CHECKED : 0),
-              kMoreStartup, L"Start with Windows");
-  std::wstring power = L"Shortcut for on/off...";
-  if (g_settings.power)
-    power += L"\t" + HotkeyText(*g_settings.power);
-  AppendMenuW(menu, MF_STRING, kMorePowerHotkey, power.c_str());
-  AppendMenuW(menu, MF_STRING | (g_settings.showSpectrum ? MF_CHECKED : 0),
-              kMoreSpectrum, L"Show live spectrum");
-  AppendMenuW(menu, MF_STRING | (g_settings.showPhase ? MF_CHECKED : 0),
-              kMorePhase, L"Show phase response");
   HMENU crossfeed = CreatePopupMenu();
   int level = g_view->GetProfile().crossfeed;
   AppendMenuW(crossfeed, MF_STRING | (level == 0 ? MF_CHECKED : 0),
@@ -1422,9 +1413,23 @@ void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   for (int i = 0; i < static_cast<int>(std::size(apo::kCrossfeedLevels)); ++i)
     AppendMenuW(crossfeed, MF_STRING | (level == i + 1 ? MF_CHECKED : 0),
                 kMoreCrossfeedFirst + i + 1, apo::kCrossfeedLevels[i].name);
-  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  std::wstring crossfeedLabel = L"Crossfeed\t";
+  crossfeedLabel += level == 0 ? L"Off" : apo::kCrossfeedLevels[level - 1].name;
   AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(crossfeed),
-              L"Headphone crossfeed");
+              crossfeedLabel.c_str());
+  AppendMenuW(menu, MF_STRING | (g_settings.showSpectrum ? MF_CHECKED : 0),
+              kMoreSpectrum, L"Live spectrum");
+  AppendMenuW(menu, MF_STRING | (g_settings.showPhase ? MF_CHECKED : 0),
+              kMorePhase, L"Phase response");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING | (StartsWithWindows() ? MF_CHECKED : 0),
+              kMoreStartup, L"Start with Windows");
+  std::wstring power = L"On/off shortcut...";
+  if (g_settings.power)
+    power += L"\t" + HotkeyText(*g_settings.power);
+  AppendMenuW(menu, MF_STRING, kMorePowerHotkey, power.c_str());
+  if (!g_profilePath.empty())
+    AppendMenuW(menu, MF_STRING, kMorePeace, L"Import Peace presets");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   if (g_downloading)
     AppendMenuW(menu, MF_STRING | MF_GRAYED, kMoreUpdate,
@@ -1465,6 +1470,9 @@ void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   case kMoreAbout:
     ShowAbout(hwnd);
     break;
+  case kMorePeace:
+    ImportPeacePresets(hwnd);
+    break;
   case kMoreUpdate:
     if (HasUpdate())
       InstallUpdate(hwnd);
@@ -1496,29 +1504,30 @@ void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
     AppendMenuW(menu, MF_STRING | (names[i] == current ? MF_CHECKED : 0),
                 kFirstPreset + i, label.c_str());
   }
-  if (names.empty())
-    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"No saved presets");
-  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(menu, MF_STRING | (hasCurrent ? 0 : MF_GRAYED), kPresetHotkey,
-              L"Set keyboard shortcut...");
-  AppendMenuW(menu, MF_STRING | (hasCurrent ? 0 : MF_GRAYED), kPresetShortcut,
-              L"Create desktop shortcut");
-  AppendMenuW(menu, MF_STRING | (hasCurrent ? 0 : MF_GRAYED), kSave, L"Save");
-  AppendMenuW(menu, MF_STRING | (storage ? 0 : MF_GRAYED), kSaveAs,
-              L"Save as new preset...");
-  AppendMenuW(menu, MF_STRING | (hasCurrent ? 0 : MF_GRAYED), kRename,
-              L"Rename...");
-  AppendMenuW(menu, MF_STRING | (hasCurrent ? 0 : MF_GRAYED), kDelete,
-              L"Delete");
-  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(menu, MF_STRING | (storage ? 0 : MF_GRAYED), kHeadphones,
-              L"Find my headphones...");
-  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  auto separate = [&] {
+    if (GetMenuItemCount(menu) > 0)
+      AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  };
+  if (storage) {
+    separate();
+    if (hasCurrent)
+      AppendMenuW(menu, MF_STRING, kSave,
+                  (L"Save “" + current + L"”").c_str());
+    AppendMenuW(menu, MF_STRING, kSaveAs, L"Save as new preset...");
+  }
+  separate();
+  if (storage)
+    AppendMenuW(menu, MF_STRING, kHeadphones, L"Find my headphones...");
   AppendMenuW(menu, MF_STRING, kPaste, L"Paste from autoeq.app");
   AppendMenuW(menu, MF_STRING, kImport, L"Import from file...");
   AppendMenuW(menu, MF_STRING, kExport, L"Export to file...");
-  AppendMenuW(menu, MF_STRING | (storage ? 0 : MF_GRAYED), kImportPeace,
-              L"Import Peace presets");
+  if (hasCurrent) {
+    separate();
+    AppendMenuW(menu, MF_STRING, kRename, L"Rename...");
+    AppendMenuW(menu, MF_STRING, kPresetHotkey, L"Set keyboard shortcut...");
+    AppendMenuW(menu, MF_STRING, kPresetShortcut, L"Create desktop shortcut");
+    AppendMenuW(menu, MF_STRING, kDelete, L"Delete");
+  }
 
   UINT id = ShowMenu(hwnd, menu, anchor);
   if (id >= kFirstPreset && id - kFirstPreset < names.size()) {
@@ -1703,21 +1712,22 @@ void HandleAction(HWND hwnd, const apo::ViewAction &action) {
                   (kTones[i].more + suffix).c_str());
       AppendMenuW(menu, MF_STRING, 201 + i * 2, kTones[i].less);
     }
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::Flatten),
-                L"Flatten all gains");
-    AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::Expand),
-                L"Expand gains by 25%");
-    AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::Compress),
-                L"Compress gains by 20%");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::ShiftUp),
-                L"Shift up 1/3 octave");
-    AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::ShiftDown),
-                L"Shift down 1/3 octave");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::Clear),
-                L"Remove all bands");
+    if (any) {
+      AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+      AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::Expand),
+                  L"Stronger (gains +25%)");
+      AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::Compress),
+                  L"Gentler (gains -20%)");
+      AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::ShiftUp),
+                  L"Shift up 1/3 octave");
+      AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::ShiftDown),
+                  L"Shift down 1/3 octave");
+      AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+      AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::Flatten),
+                  L"Flatten all gains");
+      AppendMenuW(menu, state, 1 + static_cast<UINT>(Op::Clear),
+                  L"Remove all bands");
+    }
     UINT id = ShowMenu(hwnd, menu, action.anchor);
     if (id >= 1 && id <= 1 + static_cast<UINT>(Op::Clear))
       g_view->ApplyBulk(static_cast<Op>(id - 1));
