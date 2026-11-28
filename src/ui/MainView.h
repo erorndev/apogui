@@ -15,7 +15,7 @@ class MainView {
 public:
   MainView(ApoConfig config, std::wstring message);
 
-  void SetDark(bool dark);
+  void SetPalette(const Palette &palette);
   void Arrange(float width, float height);
   void Draw(ID2D1DeviceContext *ctx, Text &text);
 
@@ -26,7 +26,7 @@ private:
 
   ApoConfig config_;
   std::wstring message_;
-  const Palette *palette_ = &theme::kDark;
+  Palette palette_ = theme::kDark;
   bool stacked_ = false;
   Brushes brushes_;
   YogaTree root_;

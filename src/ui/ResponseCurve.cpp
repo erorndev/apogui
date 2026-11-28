@@ -7,6 +7,7 @@
 #include <cmath>
 #include <format>
 #include <string>
+#include <vector>
 
 using Microsoft::WRL::ComPtr;
 
@@ -101,22 +102,35 @@ void DrawCurve(ID2D1DeviceContext *ctx, Brushes &brushes,
   if (FAILED(factory->CreatePathGeometry(&path)) || FAILED(path->Open(&sink)))
     return;
 
-  bool first = true;
+  std::vector<D2D1_POINT_2F> points;
   for (float x = plot.area.left; x <= plot.area.right; x += 1.0f) {
     double db = ResponseDb(config, plot.HzAt(x), kSampleRate);
-    D2D1_POINT_2F point = D2D1::Point2F(x, plot.Y(db));
-    if (first) {
-      sink->BeginFigure(point, D2D1_FIGURE_BEGIN_HOLLOW);
-      first = false;
-    } else {
-      sink->AddLine(point);
-    }
+    points.push_back(D2D1::Point2F(x, plot.Y(db)));
   }
-  if (!first)
-    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+  if (points.size() < 2)
+    return;
+
+  ComPtr<ID2D1PathGeometry> area;
+  ComPtr<ID2D1GeometrySink> areaSink;
+  if (SUCCEEDED(factory->CreatePathGeometry(&area)) &&
+      SUCCEEDED(area->Open(&areaSink))) {
+    float zero = plot.Y(0.0);
+    areaSink->BeginFigure(D2D1::Point2F(points.front().x, zero),
+                          D2D1_FIGURE_BEGIN_FILLED);
+    areaSink->AddLines(points.data(), static_cast<UINT32>(points.size()));
+    areaSink->AddLine(D2D1::Point2F(points.back().x, zero));
+    areaSink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    areaSink->Close();
+    ctx->FillGeometry(area.Get(),
+                      brushes.Get(ctx, {palette.accent.rgb, 0.16f}));
+  }
+
+  sink->BeginFigure(points.front(), D2D1_FIGURE_BEGIN_HOLLOW);
+  sink->AddLines(points.data() + 1, static_cast<UINT32>(points.size() - 1));
+  sink->EndFigure(D2D1_FIGURE_END_OPEN);
   sink->Close();
 
-  ctx->DrawGeometry(path.Get(), brushes.Get(ctx, palette.label), 2.0f);
+  ctx->DrawGeometry(path.Get(), brushes.Get(ctx, palette.accent), 2.0f);
 }
 
 void DrawMarkers(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
@@ -141,8 +155,9 @@ void DrawMarkers(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
     std::wstring number = std::to_wstring(index);
 
     if (band->enabled) {
-      ctx->FillEllipse(circle, brushes.Get(ctx, palette.label));
-      text.Draw(ctx, number, label, brushes.Get(ctx, palette.background),
+      ctx->FillEllipse(circle, brushes.Get(ctx, palette.accent));
+      ctx->DrawEllipse(circle, brushes.Get(ctx, palette.background), 1.5f);
+      text.Draw(ctx, number, label, brushes.Get(ctx, palette.onAccent),
                 theme::kBadge);
     } else {
       ctx->FillEllipse(circle, brushes.Get(ctx, palette.background));

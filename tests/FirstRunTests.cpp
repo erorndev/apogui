@@ -10,7 +10,7 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr const char *kPeace =
-    "Device: HyperX Cloud III Headphones {cedabd3e-3e63-451b-9691-fd22ca20794a}\r\n"
+    "Device: Speakers {00000000-0000-0000-0000-000000000001}\r\n"
     "Channel: all\r\n"
     "Preamp: -6 dB\r\n"
     "Filter 1: ON LSC Fc 105 Hz Gain 2 dB Q 0.7\r\n"
@@ -47,7 +47,7 @@ TEST_CASE("Import collects device, preamp and bands") {
       apo::ImportProfile(apo::LoadResolved(dir / "config.txt"));
   REQUIRE(result.unsupported.empty());
   REQUIRE(result.profile.device ==
-          "HyperX Cloud III Headphones {cedabd3e-3e63-451b-9691-fd22ca20794a}");
+          "Speakers {00000000-0000-0000-0000-000000000001}");
   REQUIRE(result.profile.preampDb == -6.0);
   REQUIRE(result.profile.bands.size() == 2);
 }

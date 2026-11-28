@@ -113,9 +113,7 @@ MainView::MainView(ApoConfig config, std::wstring message)
   }
 }
 
-void MainView::SetDark(bool dark) {
-  palette_ = dark ? &theme::kDark : &theme::kLight;
-}
+void MainView::SetPalette(const Palette &palette) { palette_ = palette; }
 
 void MainView::Arrange(float width, float height) {
   YGNodeRef root = root_.get();
@@ -133,9 +131,9 @@ void MainView::Arrange(float width, float height) {
 }
 
 void MainView::Draw(ID2D1DeviceContext *ctx, Text &text) {
-  ctx->Clear(D2D1::ColorF(palette_->background.rgb));
+  ctx->Clear(D2D1::ColorF(palette_.background.rgb));
   DrawChartHeader(ctx, text);
-  DrawResponseCurve(ctx, text, brushes_, *palette_, config_,
+  DrawResponseCurve(ctx, text, brushes_, palette_, config_,
                     AbsoluteRect(curve_));
   DrawSeparator(ctx);
   DrawBandList(ctx, text);
@@ -144,7 +142,7 @@ void MainView::Draw(ID2D1DeviceContext *ctx, Text &text) {
 void MainView::DrawChartHeader(ID2D1DeviceContext *ctx, Text &text) {
   D2D1_RECT_F header = AbsoluteRect(chartHeader_);
   text.Draw(ctx, L"Frequency response", TopHalf(header),
-            brushes_.Get(ctx, palette_->label), theme::kTitle);
+            brushes_.Get(ctx, palette_.label), theme::kTitle);
 
   std::wstring summary = message_;
   if (summary.empty()) {
@@ -160,13 +158,13 @@ void MainView::DrawChartHeader(ID2D1DeviceContext *ctx, Text &text) {
                           on, rowBands_.size());
   }
   text.Draw(ctx, summary, BottomHalf(header),
-            brushes_.Get(ctx, palette_->secondaryLabel), theme::kCaption);
+            brushes_.Get(ctx, palette_.secondaryLabel), theme::kCaption);
 }
 
 void MainView::DrawSeparator(ID2D1DeviceContext *ctx) {
   D2D1_RECT_F chart = AbsoluteRect(chartColumn_);
   D2D1_RECT_F panel = AbsoluteRect(panel_);
-  ID2D1SolidColorBrush *line = brushes_.Get(ctx, palette_->separator);
+  ID2D1SolidColorBrush *line = brushes_.Get(ctx, palette_.separator);
   if (stacked_) {
     float y = (chart.bottom + panel.top) * 0.5f;
     ctx->DrawLine(D2D1::Point2F(chart.left, y), D2D1::Point2F(chart.right, y),
@@ -179,8 +177,8 @@ void MainView::DrawSeparator(ID2D1DeviceContext *ctx) {
 }
 
 void MainView::DrawBandList(ID2D1DeviceContext *ctx, Text &text) {
-  ID2D1SolidColorBrush *label = brushes_.Get(ctx, palette_->label);
-  ID2D1SolidColorBrush *secondary = brushes_.Get(ctx, palette_->secondaryLabel);
+  ID2D1SolidColorBrush *label = brushes_.Get(ctx, palette_.label);
+  ID2D1SolidColorBrush *secondary = brushes_.Get(ctx, palette_.secondaryLabel);
 
   D2D1_RECT_F title = AbsoluteRect(panelTitle_);
   text.Draw(ctx, L"Bands", TopHalf(title), label, theme::kTitle);
@@ -198,7 +196,7 @@ void MainView::DrawBandList(ID2D1DeviceContext *ctx, Text &text) {
   text.Draw(ctx, L"Q", Cell(head, kQColumn), secondary, theme::kCaptionRight);
   ctx->DrawLine(D2D1::Point2F(head.left, head.bottom - 0.5f),
                 D2D1::Point2F(head.right, head.bottom - 0.5f),
-                brushes_.Get(ctx, palette_->separator));
+                brushes_.Get(ctx, palette_.separator));
 
   if (rows_.empty()) {
     D2D1_RECT_F empty = head;
@@ -219,8 +217,8 @@ void MainView::DrawBandList(ID2D1DeviceContext *ctx, Text &text) {
     D2D1_ELLIPSE circle = D2D1::Ellipse(center, kBadgeRadius, kBadgeRadius);
     std::wstring number = std::to_wstring(i + 1);
     if (band.enabled) {
-      ctx->FillEllipse(circle, label);
-      text.Draw(ctx, number, badge, brushes_.Get(ctx, palette_->background),
+      ctx->FillEllipse(circle, brushes_.Get(ctx, palette_.accent));
+      text.Draw(ctx, number, badge, brushes_.Get(ctx, palette_.onAccent),
                 theme::kBadge);
     } else {
       ctx->DrawEllipse(circle, secondary, 1.0f);

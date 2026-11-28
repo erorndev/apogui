@@ -74,10 +74,9 @@ apo::Text g_text;
 std::unique_ptr<apo::MainView> g_view;
 
 void ApplyAppearance(HWND hwnd) {
-  bool dark = apo::SystemPrefersDark();
-  g_view->SetDark(dark);
-  apo::ApplyWindowAppearance(hwnd, dark ? apo::theme::kDark
-                                        : apo::theme::kLight);
+  apo::Palette palette = apo::SystemPalette();
+  g_view->SetPalette(palette);
+  apo::ApplyWindowAppearance(hwnd, palette);
 }
 
 void Draw() {
@@ -103,6 +102,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       ApplyAppearance(hwnd);
       InvalidateRect(hwnd, nullptr, FALSE);
     }
+    return 0;
+  case WM_DWMCOLORIZATIONCOLORCHANGED:
+    ApplyAppearance(hwnd);
+    InvalidateRect(hwnd, nullptr, FALSE);
     return 0;
   case WM_GETMINMAXINFO: {
     UINT dpi = GetDpiForWindow(hwnd);

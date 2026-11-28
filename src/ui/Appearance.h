@@ -6,7 +6,7 @@
 
 namespace apo {
 
-bool SystemPrefersDark();
+Palette SystemPalette();
 void ApplyWindowAppearance(HWND hwnd, const Palette &palette);
 
 }

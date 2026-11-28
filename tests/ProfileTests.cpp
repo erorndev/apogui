@@ -10,7 +10,7 @@ namespace {
 Profile Sample() {
   Profile profile;
   profile.device =
-      "HyperX Cloud III Headphones {cedabd3e-3e63-451b-9691-fd22ca20794a}";
+      "Speakers {00000000-0000-0000-0000-000000000001}";
   profile.preampDb = -6.0;
   profile.bands.push_back({Band::Type::LowShelf, 105.0, 2.0, 0.7, true});
   profile.bands.push_back({Band::Type::Peaking, 2767.7, 3.1, 2.47, false});
@@ -63,8 +63,8 @@ TEST_CASE("Invalid profile YAML is rejected") {
 
 TEST_CASE("Profile exports to APO text") {
   REQUIRE(apo::SerializeConfig(apo::ToApoConfig(Sample())) ==
-          "Device: HyperX Cloud III Headphones "
-          "{cedabd3e-3e63-451b-9691-fd22ca20794a}\r\n"
+          "Device: Speakers "
+          "{00000000-0000-0000-0000-000000000001}\r\n"
           "Preamp: -6 dB\r\n"
           "Filter 1: ON LSC Fc 105 Hz Gain 2 dB Q 0.7\r\n"
           "Filter 2: OFF PK Fc 2767.7 Hz Gain 3.1 dB Q 2.47\r\n"
