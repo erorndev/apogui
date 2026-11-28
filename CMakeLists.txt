@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ApoGUI VERSION 0.6.1 LANGUAGES CXX)
+project(ApoGUI VERSION 0.6.2 LANGUAGES CXX)
 
 if(NOT WIN32)
   message(FATAL_ERROR "ApoGUI targets Windows only (Direct2D, DirectWrite, D3D11).")
