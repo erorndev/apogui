@@ -12,6 +12,7 @@
 namespace apo {
 
 struct Profile {
+  std::string device;
   double preampDb = 0.0;
   std::vector<Band> bands;
 

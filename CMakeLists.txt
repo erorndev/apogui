@@ -30,6 +30,8 @@ add_library(apo_core
   src/core/Band.h
   src/core/ConfigFile.cpp
   src/core/ConfigFile.h
+  src/core/FirstRun.cpp
+  src/core/FirstRun.h
   src/core/Profile.cpp
   src/core/Profile.h
   src/core/TextFile.cpp

@@ -1,4 +1,5 @@
 #include "core/ApoInstall.h"
+#include "core/FirstRun.h"
 #include "core/Profile.h"
 #include "ui/MainView.h"
 #include "ui/Renderer.h"
@@ -9,19 +10,46 @@
 
 #include <filesystem>
 #include <memory>
+#include <string>
 
 namespace {
 
 std::filesystem::path g_profileArg;
 
-std::unique_ptr<apo::MainView> CreateView() {
+std::wstring Widen(const std::string &s) {
+  int size = MultiByteToWideChar(CP_ACP, 0, s.data(),
+                                 static_cast<int>(s.size()), nullptr, 0);
+  std::wstring out(size, L'\0');
+  MultiByteToWideChar(CP_ACP, 0, s.data(), static_cast<int>(s.size()),
+                      out.data(), size);
+  return out;
+}
+
+void OfferFirstTimeSetup(HWND hwnd, const std::filesystem::path &dir) {
+  std::wstring prompt =
+      L"ApoGUI will import your current Equalizer APO settings into "
+      L"apogui.yaml and point config.txt to apogui.txt.\n\n"
+      L"Your current config.txt is saved as config.txt.apogui-backup, and "
+      L"files like peace.txt are left untouched.\n\nContinue?";
+  if (MessageBoxW(hwnd, prompt.c_str(), L"ApoGUI",
+                  MB_YESNO | MB_ICONQUESTION) != IDYES)
+    return;
+
+  if (auto error = apo::RunFirstTimeSetup(dir))
+    MessageBoxW(hwnd, Widen(*error).c_str(), L"ApoGUI",
+                MB_OK | MB_ICONWARNING);
+}
+
+std::unique_ptr<apo::MainView> CreateView(HWND hwnd) {
   std::filesystem::path path = g_profileArg;
   if (path.empty()) {
     auto dir = apo::FindConfigDirectory();
     if (!dir)
       return std::make_unique<apo::MainView>(apo::ToApoConfig({}),
                                              L"Equalizer APO not found");
-    path = *dir / "apogui.yaml";
+    path = *dir / apo::kProfileFile;
+    if (!std::filesystem::exists(path))
+      OfferFirstTimeSetup(hwnd, *dir);
   }
 
   if (!std::filesystem::exists(path))
@@ -56,7 +84,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   case WM_CREATE:
     if (!g_renderer.Initialize(hwnd) || !g_text.Initialize())
       return -1;
-    g_view = CreateView();
+    g_view = CreateView(hwnd);
     return 0;
   case WM_SIZE:
     g_renderer.Resize(LOWORD(lp), HIWORD(lp));

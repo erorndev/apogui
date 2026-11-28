@@ -1,0 +1,105 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include "core/FirstRun.h"
+#include "core/TextFile.h"
+
+#include <filesystem>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+constexpr const char *kPeace =
+    "Device: HyperX Cloud III Headphones {cedabd3e-3e63-451b-9691-fd22ca20794a}\r\n"
+    "Channel: all\r\n"
+    "Preamp: -6 dB\r\n"
+    "Filter 1: ON LSC Fc 105 Hz Gain 2 dB Q 0.7\r\n"
+    "Filter 3: ON PK Fc 79.1 Hz Gain -1.6 dB Q 1.59\r\n";
+
+fs::path FreshDir(const char *name) {
+  fs::path dir = fs::temp_directory_path() / "apogui_tests" / name;
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  return dir;
+}
+
+void Write(const fs::path &path, const char *text) {
+  REQUIRE(apo::WriteTextFileAtomic(path, text));
+}
+
+}
+
+TEST_CASE("Includes are followed relative to the including file") {
+  fs::path dir = FreshDir("resolve");
+  Write(dir / "config.txt", "Include: peace.txt\r\n");
+  Write(dir / "peace.txt", kPeace);
+
+  apo::ApoConfig resolved = apo::LoadResolved(dir / "config.txt");
+  REQUIRE(resolved.entries.size() == 5);
+}
+
+TEST_CASE("Import collects device, preamp and bands") {
+  fs::path dir = FreshDir("import");
+  Write(dir / "config.txt", "Include: peace.txt\r\n");
+  Write(dir / "peace.txt", kPeace);
+
+  apo::ImportResult result =
+      apo::ImportProfile(apo::LoadResolved(dir / "config.txt"));
+  REQUIRE(result.unsupported.empty());
+  REQUIRE(result.profile.device ==
+          "HyperX Cloud III Headphones {cedabd3e-3e63-451b-9691-fd22ca20794a}");
+  REQUIRE(result.profile.preampDb == -6.0);
+  REQUIRE(result.profile.bands.size() == 2);
+}
+
+TEST_CASE("Import flags lines it can't represent") {
+  apo::ApoConfig config = apo::ParseConfig("Channel: L\r\n"
+                                           "GraphicEQ: 25 0; 40 1\r\n"
+                                           "# comment\r\n"
+                                           "\r\n");
+  apo::ImportResult result = apo::ImportProfile(config);
+  REQUIRE(result.unsupported.size() == 2);
+}
+
+TEST_CASE("First-time setup imports, backs up and switches config.txt") {
+  fs::path dir = FreshDir("setup");
+  Write(dir / "config.txt", "Include: peace.txt\r\n");
+  Write(dir / "peace.txt", kPeace);
+
+  REQUIRE_FALSE(apo::RunFirstTimeSetup(dir));
+
+  REQUIRE(*apo::ReadTextFile(dir / "config.txt") == "Include: apogui.txt\r\n");
+  REQUIRE(*apo::ReadTextFile(dir / "config.txt.apogui-backup") ==
+          "Include: peace.txt\r\n");
+  REQUIRE(*apo::ReadTextFile(dir / "peace.txt") == kPeace);
+
+  auto profile = apo::LoadProfile(dir / "apogui.yaml");
+  REQUIRE(profile);
+  REQUIRE(profile->bands.size() == 2);
+
+  apo::ImportResult exported =
+      apo::ImportProfile(apo::LoadResolved(dir / "config.txt"));
+  REQUIRE(exported.profile == *profile);
+}
+
+TEST_CASE("First-time setup changes nothing when import is incomplete") {
+  fs::path dir = FreshDir("blocked");
+  Write(dir / "config.txt", "GraphicEQ: 25 0; 40 1\r\n");
+
+  auto error = apo::RunFirstTimeSetup(dir);
+  REQUIRE(error);
+  REQUIRE(*apo::ReadTextFile(dir / "config.txt") == "GraphicEQ: 25 0; 40 1\r\n");
+  REQUIRE_FALSE(fs::exists(dir / "apogui.yaml"));
+  REQUIRE_FALSE(fs::exists(dir / "config.txt.apogui-backup"));
+}
+
+TEST_CASE("An existing backup is never overwritten") {
+  fs::path dir = FreshDir("backup");
+  Write(dir / "config.txt", "Include: peace.txt\r\n");
+  Write(dir / "peace.txt", kPeace);
+  Write(dir / "config.txt.apogui-backup", "original\r\n");
+
+  REQUIRE_FALSE(apo::RunFirstTimeSetup(dir));
+  REQUIRE(*apo::ReadTextFile(dir / "config.txt.apogui-backup") ==
+          "original\r\n");
+}

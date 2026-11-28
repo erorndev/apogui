@@ -95,6 +95,13 @@ std::optional<Profile> ParseProfile(std::string_view yaml) {
       return std::nullopt;
 
     Profile profile;
+    ryml::ConstNodeRef device = root.find_child("device");
+    if (device.readable()) {
+      if (!device.has_val())
+        return std::nullopt;
+      profile.device = std::string(View(device.val()));
+    }
+
     ryml::ConstNodeRef preamp = root.find_child("preamp");
     if (preamp.readable()) {
       auto value = ReadDouble(preamp);
@@ -124,6 +131,8 @@ std::string SerializeProfile(const Profile &profile) {
   ryml::Tree tree;
   ryml::NodeRef root = tree.rootref();
   root.set_map();
+  if (!profile.device.empty())
+    root["device"].set_val(Arena(tree, profile.device));
   root["preamp"].set_val(Arena(tree, std::format("{}", profile.preampDb)));
 
   ryml::NodeRef bands = root["bands"];
@@ -144,6 +153,8 @@ std::string SerializeProfile(const Profile &profile) {
 
 ApoConfig ToApoConfig(const Profile &profile) {
   ApoConfig config;
+  if (!profile.device.empty())
+    config.entries.emplace_back("Device: " + profile.device);
   config.entries.emplace_back(Preamp{profile.preampDb});
   for (const Band &band : profile.bands)
     config.entries.emplace_back(band);
