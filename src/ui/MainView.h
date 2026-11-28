@@ -11,9 +11,17 @@
 
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace apo {
+
+struct ViewAction {
+  enum class Kind { PresetMenu, DeviceMenu, ChannelMenu, SaveAs, Rename };
+  Kind kind;
+  D2D1_RECT_F anchor{};
+  std::wstring name;
+};
 
 class MainView {
 public:
@@ -32,6 +40,16 @@ public:
   bool OnChar(wchar_t c);
   bool OnDoubleClick(float x, float y);
 
+  void SetPresetNames(std::vector<std::wstring> names);
+  std::wstring PresetName() const;
+  void SetPresetName(const std::wstring &name);
+  void LoadPreset(Profile preset, const std::wstring &name);
+  void ImportProfile(Profile imported);
+  void SetDevice(const std::string &device);
+  void SetChannel(const std::string &channel);
+  void BeginNameEdit(bool rename);
+
+  std::optional<ViewAction> TakeAction();
   bool Dragging() const { return drag_.has_value(); }
   bool TakeEdited();
   const Profile &GetProfile() const { return profile_; }
@@ -46,7 +64,7 @@ private:
     bool moved = false;
   };
 
-  enum class Field { Frequency, Gain, Q };
+  enum class Field { Frequency, Gain, Q, Preamp, Name };
 
   struct Editor {
     size_t band;
@@ -54,27 +72,39 @@ private:
     std::wstring text;
     bool replaceAll = true;
     std::wstring error;
+    bool rename = false;
   };
 
-  enum class Button { Add, Remove };
+  enum class Button { Add, Remove, Preset, Device, Channel, Preamp, Clipping };
 
   std::optional<size_t> HitTest(float x, float y) const;
   std::optional<Button> ButtonAt(float x, float y) const;
-  D2D1_RECT_F ButtonRect(Button button) const;
+  std::optional<D2D1_RECT_F> ButtonRect(Button button) const;
   void Checkpoint();
   bool Undo();
   bool Redo();
   void AddBand(double frequencyHz);
   void RemoveSelected();
   void CycleType(size_t band);
+  void ReplaceEqualizer(Profile next);
   void RebuildRows();
   void Refresh();
-  void DrawButtons(ID2D1DeviceContext *ctx, Text &text);
+  bool PressButton(Button button);
+  void DrawButton(ID2D1DeviceContext *ctx, Text &text, Button button,
+                  const D2D1_RECT_F &rect, std::wstring_view label, Color ink,
+                  bool chevron);
+  float DrawMenuButton(ID2D1DeviceContext *ctx, Text &text, Button button,
+                       float x, float right, float centerY,
+                       std::wstring_view label, Color ink);
+  void DrawToolbar(ID2D1DeviceContext *ctx, Text &text);
+  void DrawPreampControls(ID2D1DeviceContext *ctx, Text &text,
+                          const D2D1_RECT_F &header);
   std::optional<Field> FieldAt(size_t row, float x) const;
+  D2D1_RECT_F EditorRect() const;
   void BeginEdit(size_t band, Field field);
   bool CommitEdit();
   bool OnEditorKey(WPARAM key, bool shift);
-  void DrawEditor(ID2D1DeviceContext *ctx, Text &text, const D2D1_RECT_F &row);
+  void DrawEditor(ID2D1DeviceContext *ctx, Text &text);
   void Changed(size_t band);
   void DrawChartHeader(ID2D1DeviceContext *ctx, Text &text);
   void DrawBandList(ID2D1DeviceContext *ctx, Text &text);
@@ -91,10 +121,15 @@ private:
   std::optional<Drag> drag_;
   std::optional<Editor> editor_;
   std::optional<Button> hoveredButton_;
+  std::optional<ViewAction> action_;
+  std::vector<std::pair<Button, D2D1_RECT_F>> buttons_;
+  std::vector<std::wstring> presetNames_;
   std::vector<Profile> undo_;
   std::vector<Profile> redo_;
   Brushes brushes_;
   YogaTree root_;
+  YGNodeRef toolbar_ = nullptr;
+  YGNodeRef body_ = nullptr;
   YGNodeRef chartColumn_ = nullptr;
   YGNodeRef chartHeader_ = nullptr;
   YGNodeRef curve_ = nullptr;

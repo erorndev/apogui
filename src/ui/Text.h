@@ -23,6 +23,7 @@ public:
   void Draw(ID2D1DeviceContext *ctx, std::wstring_view text,
             const D2D1_RECT_F &rect, ID2D1Brush *brush,
             const TextStyle &style);
+  float Measure(std::wstring_view text, const TextStyle &style);
 
 private:
   IDWriteTextFormat *Format(const TextStyle &style);

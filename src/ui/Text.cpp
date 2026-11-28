@@ -18,6 +18,21 @@ void Text::Draw(ID2D1DeviceContext *ctx, std::wstring_view text,
                 brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
+float Text::Measure(std::wstring_view text, const TextStyle &style) {
+  IDWriteTextFormat *format = Format(TextStyle{style.size, style.weight,
+                                               DWRITE_TEXT_ALIGNMENT_LEADING,
+                                               style.icon});
+  Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+  DWRITE_TEXT_METRICS metrics{};
+  if (!format ||
+      FAILED(factory_->CreateTextLayout(text.data(),
+                                        static_cast<UINT32>(text.size()),
+                                        format, 10000.0f, 100.0f, &layout)) ||
+      FAILED(layout->GetMetrics(&metrics)))
+    return 0.0f;
+  return metrics.widthIncludingTrailingWhitespace;
+}
+
 IDWriteTextFormat *Text::Format(const TextStyle &style) {
   auto key = std::make_tuple(style.size, static_cast<int>(style.weight),
                              static_cast<int>(style.align), style.icon);

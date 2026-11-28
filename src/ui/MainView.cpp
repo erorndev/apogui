@@ -1,6 +1,8 @@
 #include "ui/MainView.h"
 
+#include "core/Presets.h"
 #include "core/ValueParse.h"
+#include "ui/Channels.h"
 #include "ui/ResponseCurve.h"
 
 #include <algorithm>
@@ -33,8 +35,16 @@ constexpr double kDefaultFrequencyHz = 1000.0;
 constexpr double kDefaultQ = 1.41;
 constexpr size_t kMaxUndo = 100;
 constexpr float kButtonHeight = 24.0f;
-constexpr float kAddButtonWidth = 72.0f;
-constexpr float kRemoveButtonWidth = 64.0f;
+constexpr float kButtonPadding = 8.0f;
+constexpr float kChevronWidth = 16.0f;
+constexpr float kToolbarHeight = 32.0f;
+constexpr float kCheckboxSize = 14.0f;
+constexpr float kNameFieldWidth = 220.0f;
+constexpr size_t kMaxNameLength = 64;
+constexpr double kMinPreampDb = -30.0;
+constexpr double kMaxPreampDb = 20.0;
+constexpr wchar_t kChevronGlyph[] = L"";
+constexpr wchar_t kCheckGlyph[] = L"";
 constexpr double kGainStepDb = 0.5;
 constexpr double kFineGainStepDb = 0.1;
 
@@ -100,6 +110,25 @@ std::wstring FrequencyText(double hz) {
                       : std::format(L"{:.0f}", hz);
 }
 
+std::wstring FromUtf8(const std::string &s) {
+  int size = MultiByteToWideChar(CP_UTF8, 0, s.data(),
+                                 static_cast<int>(s.size()), nullptr, 0);
+  std::wstring out(size, L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()),
+                      out.data(), size);
+  return out;
+}
+
+std::string ToUtf8(const std::wstring &s) {
+  int size = WideCharToMultiByte(CP_UTF8, 0, s.data(),
+                                 static_cast<int>(s.size()), nullptr, 0,
+                                 nullptr, nullptr);
+  std::string out(size, '\0');
+  WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()),
+                      out.data(), size, nullptr, nullptr);
+  return out;
+}
+
 std::wstring DeviceText(const std::string &device) {
   std::string name = device;
   size_t guid = name.rfind(" {");
@@ -107,8 +136,10 @@ std::wstring DeviceText(const std::string &device) {
     name.resize(guid);
   if (name.empty())
     return L"All devices";
-  return std::wstring(name.begin(), name.end());
+  return FromUtf8(name);
 }
+
+bool IsNumericField(int field) { return field <= 3; }
 
 std::wstring TypeText(Band::Type type) {
   std::string_view code = TypeCode(type);
@@ -138,9 +169,17 @@ MainView::MainView(Profile profile, std::wstring message)
   YGNodeRef root = root_.get();
   YGNodeStyleSetPadding(root, YGEdgeHorizontal, theme::kSpaceXl);
   YGNodeStyleSetPadding(root, YGEdgeVertical, theme::kSpaceLg);
-  YGNodeStyleSetGap(root, YGGutterAll, theme::kSpaceXl * 2.0f);
+  YGNodeStyleSetFlexDirection(root, YGFlexDirectionColumn);
+  YGNodeStyleSetGap(root, YGGutterAll, theme::kSpaceSm);
 
-  chartColumn_ = AddChild(root);
+  toolbar_ = AddChild(root);
+  YGNodeStyleSetHeight(toolbar_, kToolbarHeight);
+
+  body_ = AddChild(root);
+  YGNodeStyleSetFlexGrow(body_, 1.0f);
+  YGNodeStyleSetGap(body_, YGGutterAll, theme::kSpaceXl * 2.0f);
+
+  chartColumn_ = AddChild(body_);
   YGNodeStyleSetFlexGrow(chartColumn_, 1.0f);
   YGNodeStyleSetFlexDirection(chartColumn_, YGFlexDirectionColumn);
 
@@ -151,7 +190,7 @@ MainView::MainView(Profile profile, std::wstring message)
   YGNodeStyleSetFlexGrow(curve_, 1.0f);
   YGNodeStyleSetMinHeight(curve_, kMinCurveHeight);
 
-  panel_ = AddChild(root);
+  panel_ = AddChild(body_);
   YGNodeStyleSetFlexDirection(panel_, YGFlexDirectionColumn);
 
   panelTitle_ = AddChild(panel_);
@@ -266,15 +305,83 @@ void MainView::Refresh() {
     selected_.reset();
   if (hovered_ && *hovered_ >= profile_.bands.size())
     hovered_.reset();
+  if (profile_.preventClipping)
+    profile_.preampDb = ClipSafePreampDb(profile_);
   config_ = ToApoConfig(profile_);
   edited_ = true;
+}
+
+void MainView::ReplaceEqualizer(Profile next) {
+  Checkpoint();
+  next.device = profile_.device;
+  next.channel = profile_.channel;
+  profile_ = std::move(next);
+  editor_.reset();
+  drag_.reset();
+  selected_.reset();
+  hovered_.reset();
+  RebuildRows();
+  Refresh();
+}
+
+void MainView::SetPresetNames(std::vector<std::wstring> names) {
+  presetNames_ = std::move(names);
+}
+
+std::wstring MainView::PresetName() const {
+  return FromUtf8(profile_.preset);
+}
+
+void MainView::SetPresetName(const std::wstring &name) {
+  profile_.preset = ToUtf8(name);
+  Refresh();
+}
+
+void MainView::LoadPreset(Profile preset, const std::wstring &name) {
+  preset.preset = ToUtf8(name);
+  ReplaceEqualizer(std::move(preset));
+}
+
+void MainView::ImportProfile(Profile imported) {
+  imported.preset.clear();
+  ReplaceEqualizer(std::move(imported));
+}
+
+void MainView::SetDevice(const std::string &device) {
+  if (device == profile_.device)
+    return;
+  Checkpoint();
+  profile_.device = device;
+  Refresh();
+}
+
+void MainView::SetChannel(const std::string &channel) {
+  if (channel == profile_.channel)
+    return;
+  Checkpoint();
+  profile_.channel = channel;
+  Refresh();
+}
+
+void MainView::BeginNameEdit(bool rename) {
+  editor_.reset();
+  BeginEdit(0, Field::Name);
+  editor_->rename = rename;
+  editor_->text = rename ? PresetName() : L"";
+  editor_->replaceAll = rename;
+}
+
+std::optional<ViewAction> MainView::TakeAction() {
+  std::optional<ViewAction> action = std::move(action_);
+  action_.reset();
+  return action;
 }
 
 void MainView::Arrange(float width, float height) {
   YGNodeRef root = root_.get();
   stacked_ = width < kStackBelowWidth;
-  YGNodeStyleSetFlexDirection(root, stacked_ ? YGFlexDirectionColumn
-                                             : YGFlexDirectionRow);
+  YGNodeStyleSetFlexDirection(body_, stacked_ ? YGFlexDirectionColumn
+                                              : YGFlexDirectionRow);
   if (stacked_)
     YGNodeStyleSetWidthAuto(panel_);
   else
@@ -333,24 +440,17 @@ bool MainView::OnMouseMove(float x, float y) {
 
 bool MainView::OnMouseDown(float x, float y) {
   if (editor_) {
-    D2D1_RECT_F field =
-        FieldRect(AbsoluteRect(rows_[editor_->band]),
-                  kFieldColumns[static_cast<int>(editor_->field)]);
-    if (Contains(field, x, y)) {
+    if (Contains(EditorRect(), x, y)) {
       editor_->replaceAll = false;
       return true;
     }
-    CommitEdit();
+    if (editor_->field != Field::Name)
+      CommitEdit();
     editor_.reset();
   }
 
-  if (std::optional<Button> button = ButtonAt(x, y)) {
-    if (*button == Button::Add)
-      AddBand(kDefaultFrequencyHz);
-    else
-      RemoveSelected();
-    return true;
-  }
+  if (std::optional<Button> button = ButtonAt(x, y))
+    return PressButton(*button);
 
   std::optional<size_t> hit = HitTest(x, y);
   selected_ = hit;
@@ -367,35 +467,164 @@ bool MainView::OnMouseDown(float x, float y) {
 }
 
 std::optional<MainView::Button> MainView::ButtonAt(float x, float y) const {
-  if (Contains(ButtonRect(Button::Add), x, y))
-    return Button::Add;
-  if (selected_ && Contains(ButtonRect(Button::Remove), x, y))
-    return Button::Remove;
+  for (const auto &[button, rect] : buttons_) {
+    if (Contains(rect, x, y))
+      return button;
+  }
   return std::nullopt;
 }
 
-D2D1_RECT_F MainView::ButtonRect(Button button) const {
-  D2D1_RECT_F title = TopHalf(AbsoluteRect(panelTitle_));
-  float right = title.left + kPanelWidth + kRowInset;
-  float height = kButtonHeight;
-  float top = (title.top + title.bottom - height) * 0.5f;
-  float width = button == Button::Add ? kAddButtonWidth : kRemoveButtonWidth;
-  if (button == Button::Remove)
-    right -= kAddButtonWidth + theme::kSpaceSm;
-  return D2D1::RectF(right - width, top, right, top + height);
+std::optional<D2D1_RECT_F> MainView::ButtonRect(Button button) const {
+  for (const auto &[b, rect] : buttons_) {
+    if (b == button)
+      return rect;
+  }
+  return std::nullopt;
 }
 
-void MainView::DrawButtons(ID2D1DeviceContext *ctx, Text &text) {
-  auto draw = [&](Button button, std::wstring_view label, Color ink) {
-    D2D1_RECT_F rect = ButtonRect(button);
-    if (hoveredButton_ == button)
-      ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, 4.0f, 4.0f),
+bool MainView::PressButton(Button button) {
+  D2D1_RECT_F anchor = ButtonRect(button).value_or(D2D1_RECT_F{});
+  switch (button) {
+  case Button::Add:
+    AddBand(kDefaultFrequencyHz);
+    break;
+  case Button::Remove:
+    RemoveSelected();
+    break;
+  case Button::Preset:
+    action_ = ViewAction{ViewAction::Kind::PresetMenu, anchor};
+    break;
+  case Button::Device:
+    action_ = ViewAction{ViewAction::Kind::DeviceMenu, anchor};
+    break;
+  case Button::Channel:
+    action_ = ViewAction{ViewAction::Kind::ChannelMenu, anchor};
+    break;
+  case Button::Preamp:
+    BeginEdit(0, Field::Preamp);
+    break;
+  case Button::Clipping:
+    Checkpoint();
+    profile_.preventClipping = !profile_.preventClipping;
+    Refresh();
+    break;
+  }
+  hoveredButton_.reset();
+  return true;
+}
+
+void MainView::DrawButton(ID2D1DeviceContext *ctx, Text &text, Button button,
+                          const D2D1_RECT_F &rect, std::wstring_view label,
+                          Color ink, bool chevron) {
+  buttons_.emplace_back(button, rect);
+  if (hoveredButton_ == button)
+    ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, 4.0f, 4.0f),
+                              brushes_.Get(ctx, {palette_.label.rgb, 0.08f}));
+  D2D1_RECT_F inner = rect;
+  inner.left += kButtonPadding;
+  inner.right -= kButtonPadding;
+  if (chevron) {
+    D2D1_RECT_F glyph = inner;
+    glyph.left = inner.right - kChevronWidth;
+    inner.right = glyph.left;
+    text.Draw(ctx, kChevronGlyph, glyph,
+              brushes_.Get(ctx, palette_.secondaryLabel), theme::kCaptionGlyph);
+  }
+  text.Draw(ctx, label, inner, brushes_.Get(ctx, ink),
+            chevron ? theme::kBody : theme::kCaptionCenter);
+}
+
+float MainView::DrawMenuButton(ID2D1DeviceContext *ctx, Text &text,
+                               Button button, float x, float right,
+                               float centerY, std::wstring_view label,
+                               Color ink) {
+  float width = text.Measure(label, theme::kBody) + kChevronWidth +
+                kButtonPadding * 2.0f + 2.0f;
+  if (right > 0.0f)
+    x = right - width;
+  D2D1_RECT_F rect = D2D1::RectF(x, centerY - kButtonHeight * 0.5f, x + width,
+                                 centerY + kButtonHeight * 0.5f);
+  DrawButton(ctx, text, button, rect, label, ink, true);
+  return x;
+}
+
+void MainView::DrawToolbar(ID2D1DeviceContext *ctx, Text &text) {
+  D2D1_RECT_F bar = AbsoluteRect(toolbar_);
+  float centerY = (bar.top + bar.bottom) * 0.5f;
+  std::wstring preset = PresetName();
+  bool editingName = editor_ && editor_->field == Field::Name;
+  if (!editingName)
+    DrawMenuButton(ctx, text, Button::Preset, bar.left - kButtonPadding, 0.0f,
+                   centerY, preset.empty() ? L"No preset" : preset,
+                   preset.empty() ? palette_.secondaryLabel : palette_.label);
+
+  float right = bar.right + kButtonPadding;
+  right = DrawMenuButton(ctx, text, Button::Channel, 0.0f, right, centerY,
+                         ChannelText(profile_.channel), palette_.label);
+  DrawMenuButton(ctx, text, Button::Device, 0.0f, right - theme::kSpaceSm,
+                 centerY, DeviceText(profile_.device), palette_.label);
+}
+
+void MainView::DrawPreampControls(ID2D1DeviceContext *ctx, Text &text,
+                                  const D2D1_RECT_F &header) {
+  D2D1_RECT_F row = TopHalf(header);
+  float centerY = (row.top + row.bottom) * 0.5f;
+  float right = header.right + kButtonPadding;
+
+  std::wstring_view clipLabel = L"Prevent clipping";
+  float clipWidth = kCheckboxSize + theme::kSpaceSm +
+                    text.Measure(clipLabel, theme::kCaption) +
+                    kButtonPadding * 2.0f;
+  D2D1_RECT_F clip =
+      D2D1::RectF(right - clipWidth, centerY - kButtonHeight * 0.5f, right,
+                  centerY + kButtonHeight * 0.5f);
+  buttons_.emplace_back(Button::Clipping, clip);
+  if (hoveredButton_ == Button::Clipping)
+    ctx->FillRoundedRectangle(D2D1::RoundedRect(clip, 4.0f, 4.0f),
+                              brushes_.Get(ctx, {palette_.label.rgb, 0.08f}));
+  D2D1_RECT_F box = D2D1::RectF(
+      clip.left + kButtonPadding, centerY - kCheckboxSize * 0.5f,
+      clip.left + kButtonPadding + kCheckboxSize, centerY + kCheckboxSize * 0.5f);
+  if (profile_.preventClipping) {
+    ctx->FillRoundedRectangle(D2D1::RoundedRect(box, 3.0f, 3.0f),
+                              brushes_.Get(ctx, palette_.accent));
+    text.Draw(ctx, kCheckGlyph, box, brushes_.Get(ctx, palette_.onAccent),
+              theme::kCaptionGlyph);
+  } else {
+    D2D1_RECT_F outline = D2D1::RectF(box.left + 0.5f, box.top + 0.5f,
+                                      box.right - 0.5f, box.bottom - 0.5f);
+    ctx->DrawRoundedRectangle(D2D1::RoundedRect(outline, 3.0f, 3.0f),
+                              brushes_.Get(ctx, palette_.secondaryLabel), 1.0f);
+  }
+  text.Draw(ctx, clipLabel,
+            D2D1::RectF(box.right + theme::kSpaceSm, clip.top,
+                        clip.right - kButtonPadding, clip.bottom),
+            brushes_.Get(ctx, palette_.label), theme::kCaption);
+
+  std::wstring value = std::format(L"{:+.1f} dB", profile_.preampDb);
+  float valueWidth =
+      text.Measure(value, theme::kBody) + kButtonPadding * 2.0f + 2.0f;
+  D2D1_RECT_F field =
+      D2D1::RectF(clip.left - theme::kSpaceSm - valueWidth, clip.top,
+                  clip.left - theme::kSpaceSm, clip.bottom);
+  bool locked = profile_.preventClipping;
+  bool editing = editor_ && editor_->field == Field::Preamp;
+  if (!locked)
+    buttons_.emplace_back(Button::Preamp, field);
+  if (!editing) {
+    if (!locked && hoveredButton_ == Button::Preamp)
+      ctx->FillRoundedRectangle(D2D1::RoundedRect(field, 4.0f, 4.0f),
                                 brushes_.Get(ctx, {palette_.label.rgb, 0.08f}));
-    text.Draw(ctx, label, rect, brushes_.Get(ctx, ink), theme::kCaptionCenter);
-  };
-  draw(Button::Add, L"Add band", palette_.accent);
-  if (selected_)
-    draw(Button::Remove, L"Remove", palette_.label);
+    text.Draw(ctx, value, field,
+              brushes_.Get(ctx, locked ? palette_.secondaryLabel
+                                       : palette_.label),
+              theme::kCaptionCenter);
+  }
+  float labelWidth = text.Measure(L"Preamp", theme::kCaption);
+  text.Draw(ctx, L"Preamp",
+            D2D1::RectF(field.left - labelWidth - 2.0f, field.top, field.left,
+                        field.bottom),
+            brushes_.Get(ctx, palette_.secondaryLabel), theme::kCaption);
 }
 
 bool MainView::OnMouseUp() {
@@ -506,11 +735,15 @@ bool MainView::OnKey(WPARAM key, bool shift, bool ctrl) {
 
 void MainView::Draw(ID2D1DeviceContext *ctx, Text &text) {
   ctx->Clear(D2D1::ColorF(palette_.background.rgb));
+  buttons_.clear();
+  DrawToolbar(ctx, text);
   DrawChartHeader(ctx, text);
   DrawResponseCurve(ctx, text, brushes_, palette_, config_,
                     AbsoluteRect(curve_), CurveState{selected_, hovered_});
   DrawSeparator(ctx);
   DrawBandList(ctx, text);
+  if (editor_)
+    DrawEditor(ctx, text);
 }
 
 void MainView::DrawChartHeader(ID2D1DeviceContext *ctx, Text &text) {
@@ -523,11 +756,12 @@ void MainView::DrawChartHeader(ID2D1DeviceContext *ctx, Text &text) {
     size_t on = 0;
     for (const Band &band : profile_.bands)
       on += band.enabled ? 1 : 0;
-    summary = std::format(L"Preamp {:+.1f} dB, {} of {} bands on",
-                          profile_.preampDb, on, profile_.bands.size());
+    summary = std::format(L"{} of {} bands on", on, profile_.bands.size());
+
   }
   text.Draw(ctx, summary, BottomHalf(header),
             brushes_.Get(ctx, palette_.secondaryLabel), theme::kCaption);
+  DrawPreampControls(ctx, text, header);
 }
 
 void MainView::DrawSeparator(ID2D1DeviceContext *ctx) {
@@ -551,9 +785,25 @@ void MainView::DrawBandList(ID2D1DeviceContext *ctx, Text &text) {
 
   D2D1_RECT_F title = AbsoluteRect(panelTitle_);
   text.Draw(ctx, L"Bands", TopHalf(title), label, theme::kTitle);
-  DrawButtons(ctx, text);
-  text.Draw(ctx, DeviceText(profile_.device), BottomHalf(title), secondary,
-            theme::kCaption);
+  D2D1_RECT_F top = TopHalf(title);
+  float right = title.left + kPanelWidth + kRowInset;
+  float centerY = (top.top + top.bottom) * 0.5f;
+  float addWidth = text.Measure(L"Add band", theme::kCaption) +
+                   kButtonPadding * 2.0f + 2.0f;
+  D2D1_RECT_F add = D2D1::RectF(right - addWidth, centerY - kButtonHeight * 0.5f,
+                                right, centerY + kButtonHeight * 0.5f);
+  DrawButton(ctx, text, Button::Add, add, L"Add band", palette_.accent, false);
+  if (selected_) {
+    float removeWidth = text.Measure(L"Remove", theme::kCaption) +
+                        kButtonPadding * 2.0f + 2.0f;
+    D2D1_RECT_F remove = add;
+    remove.right = add.left - theme::kSpaceSm;
+    remove.left = remove.right - removeWidth;
+    DrawButton(ctx, text, Button::Remove, remove, L"Remove", palette_.label,
+               false);
+  }
+  text.Draw(ctx, L"Double-click the chart to add a band", BottomHalf(title),
+            secondary, theme::kCaption);
 
   D2D1_RECT_F head = AbsoluteRect(tableHeader_);
   text.Draw(ctx, L"#", Cell(head, kIndexColumn), secondary,
@@ -623,9 +873,6 @@ void MainView::DrawBandList(ID2D1DeviceContext *ctx, Text &text) {
       text.Draw(ctx, L"Off", Cell(row, kStateColumn), secondary,
                 theme::kCaptionRight);
   }
-
-  if (editor_)
-    DrawEditor(ctx, text, AbsoluteRect(rows_[editor_->band]));
 }
 
 std::optional<MainView::Field> MainView::FieldAt(size_t row, float x) const {
@@ -638,7 +885,33 @@ std::optional<MainView::Field> MainView::FieldAt(size_t row, float x) const {
   return std::nullopt;
 }
 
+D2D1_RECT_F MainView::EditorRect() const {
+  switch (editor_->field) {
+  case Field::Preamp:
+    return ButtonRect(Button::Preamp).value_or(D2D1_RECT_F{});
+  case Field::Name: {
+    D2D1_RECT_F bar = AbsoluteRect(toolbar_);
+    float centerY = (bar.top + bar.bottom) * 0.5f;
+    return D2D1::RectF(bar.left - kButtonPadding,
+                       centerY - kButtonHeight * 0.5f,
+                       bar.left - kButtonPadding + kNameFieldWidth,
+                       centerY + kButtonHeight * 0.5f);
+  }
+  default:
+    return FieldRect(AbsoluteRect(rows_[editor_->band]),
+                     kFieldColumns[static_cast<int>(editor_->field)]);
+  }
+}
+
 void MainView::BeginEdit(size_t band, Field field) {
+  if (field == Field::Preamp) {
+    editor_ = Editor{0, field, std::format(L"{}", profile_.preampDb)};
+    return;
+  }
+  if (field == Field::Name) {
+    editor_ = Editor{0, field, L""};
+    return;
+  }
   const Band &b = profile_.bands[band];
   if (field == Field::Gain && !HasGain(b.type))
     field = Field::Q;
@@ -652,9 +925,44 @@ void MainView::BeginEdit(size_t band, Field field) {
 bool MainView::CommitEdit() {
   if (!editor_)
     return true;
-  Band &band = profile_.bands[editor_->band];
   std::string text = Narrow(editor_->text);
 
+  switch (editor_->field) {
+  case Field::Name: {
+    std::wstring name = editor_->text;
+    if (!IsValidPresetName(name)) {
+      editor_->error = L"Use up to 64 characters, without \\ / : * ? \" < > |";
+      return false;
+    }
+    bool sameAsCurrent = editor_->rename && _wcsicmp(name.c_str(),
+                                                    PresetName().c_str()) == 0;
+    for (const std::wstring &existing : presetNames_) {
+      if (!sameAsCurrent && _wcsicmp(existing.c_str(), name.c_str()) == 0) {
+        editor_->error = L"A preset with this name already exists";
+        return false;
+      }
+    }
+    action_ = ViewAction{editor_->rename ? ViewAction::Kind::Rename
+                                         : ViewAction::Kind::SaveAs,
+                         {}, name};
+    return true;
+  }
+  case Field::Preamp: {
+    auto db = ParseGain(text);
+    if (!db || *db < kMinPreampDb || *db > kMaxPreampDb) {
+      editor_->error = L"Enter a preamp from -30 to +20 dB";
+      return false;
+    }
+    Checkpoint();
+    profile_.preampDb = RoundTo(*db, 10.0);
+    Refresh();
+    return true;
+  }
+  default:
+    break;
+  }
+
+  Band &band = profile_.bands[editor_->band];
   switch (editor_->field) {
   case Field::Frequency: {
     auto hz = ParseFrequency(text);
@@ -676,7 +984,7 @@ bool MainView::CommitEdit() {
     band.gainDb = *db;
     break;
   }
-  case Field::Q: {
+  default: {
     auto q = ParseQ(text);
     if (!q || *q < kMinQ || *q > kMaxQ) {
       editor_->error = L"Enter a Q from 0.1 to 20";
@@ -711,6 +1019,11 @@ bool MainView::OnEditorKey(WPARAM key, bool shift) {
   case VK_TAB: {
     if (!CommitEdit())
       return true;
+    if (!IsNumericField(static_cast<int>(editor_->field)) ||
+        editor_->field == Field::Preamp) {
+      editor_.reset();
+      return true;
+    }
     size_t band = editor_->band;
     int field = static_cast<int>(editor_->field);
     size_t count = profile_.bands.size();
@@ -734,13 +1047,16 @@ bool MainView::OnEditorKey(WPARAM key, bool shift) {
 }
 
 bool MainView::OnChar(wchar_t c) {
-  if (!editor_ || !IsFieldChar(c))
+  if (!editor_)
+    return false;
+  bool name = editor_->field == Field::Name;
+  if (name ? c < 0x20 : !IsFieldChar(c))
     return false;
   if (editor_->replaceAll) {
     editor_->text.clear();
     editor_->replaceAll = false;
   }
-  if (editor_->text.size() < kMaxFieldLength)
+  if (editor_->text.size() < (name ? kMaxNameLength : kMaxFieldLength))
     editor_->text += c;
   editor_->error.clear();
   return true;
@@ -773,11 +1089,10 @@ bool MainView::OnDoubleClick(float x, float y) {
   return true;
 }
 
-void MainView::DrawEditor(ID2D1DeviceContext *ctx, Text &text,
-                          const D2D1_RECT_F &row) {
-  D2D1_RECT_F field =
-      FieldRect(row, kFieldColumns[static_cast<int>(editor_->field)]);
+void MainView::DrawEditor(ID2D1DeviceContext *ctx, Text &text) {
+  D2D1_RECT_F field = EditorRect();
   bool invalid = !editor_->error.empty();
+  bool name = editor_->field == Field::Name;
 
   ctx->FillRectangle(field, brushes_.Get(ctx, palette_.background));
   ctx->FillRoundedRectangle(D2D1::RoundedRect(field, 4.0f, 4.0f),
@@ -786,28 +1101,45 @@ void MainView::DrawEditor(ID2D1DeviceContext *ctx, Text &text,
       D2D1::RoundedRect(field, 4.0f, 4.0f),
       brushes_.Get(ctx, invalid ? palette_.error : palette_.accent), 1.0f);
 
-  D2D1_RECT_F inner = D2D1::RectF(field.left + kFieldPadding, field.top,
+  D2D1_RECT_F inner = D2D1::RectF(field.left + kFieldPadding + 2.0f, field.top,
                                   field.right - kFieldPadding - 2.0f,
                                   field.bottom);
+  TextStyle style = name ? theme::kBody : theme::kBodyRight;
+  float width = std::min(text.Measure(editor_->text, theme::kBody),
+                         inner.right - inner.left);
+  float textLeft = name ? inner.left : inner.right - width;
+  float textRight = name ? inner.left + width : inner.right;
   if (editor_->replaceAll && !editor_->text.empty())
-    ctx->FillRectangle(D2D1::RectF(inner.left, inner.top + 3.0f,
-                                   inner.right + 2.0f, inner.bottom - 3.0f),
+    ctx->FillRectangle(D2D1::RectF(textLeft - 1.0f, inner.top + 4.0f,
+                                   textRight + 1.0f, inner.bottom - 4.0f),
                        brushes_.Get(ctx, {palette_.accent.rgb, 0.35f}));
+  if (name && editor_->text.empty())
+    text.Draw(ctx, editor_->rename ? L"New name" : L"Preset name", inner,
+              brushes_.Get(ctx, palette_.secondaryLabel), style);
   text.Draw(ctx, editor_->text, inner, brushes_.Get(ctx, palette_.label),
-            theme::kBodyRight);
+            style);
   if (!editor_->replaceAll)
-    ctx->DrawLine(D2D1::Point2F(inner.right + 1.0f, inner.top + 4.0f),
-                  D2D1::Point2F(inner.right + 1.0f, inner.bottom - 4.0f),
+    ctx->DrawLine(D2D1::Point2F(textRight + 1.0f, inner.top + 5.0f),
+                  D2D1::Point2F(textRight + 1.0f, inner.bottom - 5.0f),
                   brushes_.Get(ctx, palette_.label), 1.0f);
 
   if (invalid) {
-    D2D1_RECT_F message = D2D1::RectF(row.left - kRowInset, row.bottom,
-                                      row.right + kRowInset,
-                                      row.bottom + kRowHeight * 0.75f);
+    float messageWidth = text.Measure(editor_->error, theme::kCaption) +
+                         kRowInset * 2.0f;
+    D2D1_RECT_F message = D2D1::RectF(
+        name ? field.left : field.right - messageWidth, field.bottom + 2.0f,
+        name ? field.left + messageWidth : field.right,
+        field.bottom + 2.0f + kRowHeight * 0.75f);
+    if (editor_->field <= Field::Q) {
+      D2D1_RECT_F row = AbsoluteRect(rows_[editor_->band]);
+      message = D2D1::RectF(row.left - kRowInset, row.bottom,
+                            row.right + kRowInset,
+                            row.bottom + kRowHeight * 0.75f);
+    }
     ctx->FillRectangle(message, brushes_.Get(ctx, palette_.background));
     message.left += kRowInset;
-    text.Draw(ctx, editor_->error, message,
-              brushes_.Get(ctx, palette_.error), theme::kCaption);
+    text.Draw(ctx, editor_->error, message, brushes_.Get(ctx, palette_.error),
+              theme::kCaption);
   }
 }
 

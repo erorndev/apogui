@@ -39,6 +39,24 @@ std::optional<uint32_t> AccentShade(int index) {
 
 }
 
+void AllowDarkMenus() {
+  HMODULE uxtheme =
+      LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (!uxtheme)
+    return;
+  using SetPreferredAppMode = int(WINAPI *)(int);
+  using FlushMenuThemes = void(WINAPI *)();
+  auto setMode = reinterpret_cast<SetPreferredAppMode>(
+      GetProcAddress(uxtheme, MAKEINTRESOURCEA(135)));
+  auto flush = reinterpret_cast<FlushMenuThemes>(
+      GetProcAddress(uxtheme, MAKEINTRESOURCEA(136)));
+  constexpr int kAllowDark = 1;
+  if (setMode)
+    setMode(kAllowDark);
+  if (flush)
+    flush();
+}
+
 Palette SystemPalette() {
   bool dark = SystemPrefersDark();
   Palette palette = dark ? theme::kDark : theme::kLight;
@@ -49,6 +67,12 @@ Palette SystemPalette() {
 
 void ApplyWindowAppearance(HWND hwnd, const Palette &palette) {
   BOOL dark = palette.dark ? TRUE : FALSE;
+  if (HMODULE uxtheme = GetModuleHandleW(L"uxtheme.dll")) {
+    using AllowDarkModeForWindow = bool(WINAPI *)(HWND, bool);
+    if (auto allow = reinterpret_cast<AllowDarkModeForWindow>(
+            GetProcAddress(uxtheme, MAKEINTRESOURCEA(133))))
+      allow(hwnd, palette.dark);
+  }
   DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark,
                         sizeof(dark));
   uint32_t rgb = palette.background.rgb;

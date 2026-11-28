@@ -1,5 +1,8 @@
 #include "core/ApoInstall.h"
+#include "core/AudioDevices.h"
 #include "core/ConfigFile.h"
+#include "core/Presets.h"
+#include "ui/Channels.h"
 #include "core/FirstRun.h"
 #include "core/Profile.h"
 #include "ui/Appearance.h"
@@ -10,7 +13,9 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <windowsx.h>
+#include <wrl/client.h>
 
 #include <cwchar>
 
@@ -96,7 +101,15 @@ void SaveNow() {
                              L"config folder is writable.");
 }
 
+void HandleAction(HWND hwnd, const apo::ViewAction &action);
+
 void AfterInput(HWND hwnd, bool redraw) {
+  if (auto action = g_view->TakeAction()) {
+    InvalidateRect(hwnd, nullptr, FALSE);
+    UpdateWindow(hwnd);
+    HandleAction(hwnd, *action);
+    redraw = true;
+  }
   if (g_view->TakeEdited())
     SetTimer(hwnd, kSaveTimer, kSaveDelayMs, nullptr);
   if (redraw)
@@ -171,6 +184,243 @@ void PressCaption(HWND hwnd, apo::CaptionButton button) {
   }
 }
 
+std::filesystem::path PresetFolder() {
+  return g_profilePath.parent_path() / apo::kPresetFolder;
+}
+
+void RefreshPresets() {
+  if (!g_profilePath.empty())
+    g_view->SetPresetNames(apo::ListPresets(PresetFolder()));
+}
+
+void ShowError(HWND hwnd, const std::wstring &message) {
+  MessageBoxW(hwnd, message.c_str(), L"ApoGUI", MB_OK | MB_ICONWARNING);
+}
+
+UINT ShowMenu(HWND hwnd, HMENU menu, const D2D1_RECT_F &anchor) {
+  float scale = g_renderer.Dpi() / 96.0f;
+  POINT p{static_cast<LONG>(anchor.left * scale),
+          static_cast<LONG>((anchor.bottom + apo::theme::kTitleBarHeight) *
+                            scale)};
+  ClientToScreen(hwnd, &p);
+  UINT id = static_cast<UINT>(TrackPopupMenuEx(
+      menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, p.x, p.y, hwnd,
+      nullptr));
+  DestroyMenu(menu);
+  return id;
+}
+
+std::optional<std::filesystem::path> PickFile(HWND hwnd, bool save,
+                                              const std::wstring &name) {
+  using Microsoft::WRL::ComPtr;
+  ComPtr<IFileDialog> dialog;
+  if (FAILED(CoCreateInstance(save ? CLSID_FileSaveDialog
+                                   : CLSID_FileOpenDialog,
+                              nullptr, CLSCTX_INPROC_SERVER,
+                              IID_PPV_ARGS(&dialog))))
+    return std::nullopt;
+  COMDLG_FILTERSPEC filters[] = {{L"Equalizer APO config", L"*.txt"},
+                                 {L"All files", L"*.*"}};
+  dialog->SetFileTypes(2, filters);
+  dialog->SetDefaultExtension(L"txt");
+  if (save)
+    dialog->SetFileName(name.c_str());
+  ComPtr<IShellItem> item;
+  PWSTR path = nullptr;
+  if (FAILED(dialog->Show(hwnd)) || FAILED(dialog->GetResult(&item)) ||
+      FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
+    return std::nullopt;
+  std::filesystem::path result = path;
+  CoTaskMemFree(path);
+  return result;
+}
+
+enum PresetCommand : UINT {
+  kSave = 1,
+  kSaveAs,
+  kRename,
+  kDelete,
+  kImport,
+  kExport,
+  kFirstPreset = 1000,
+};
+
+void ImportFile(HWND hwnd) {
+  auto path = PickFile(hwnd, false, L"");
+  if (!path)
+    return;
+  apo::ImportResult imported = apo::ImportProfile(apo::LoadResolved(*path));
+  if (imported.profile.bands.empty() && imported.profile.preampDb == 0.0) {
+    ShowError(hwnd, L"No filters were found in this file.");
+    return;
+  }
+  g_view->ImportProfile(imported.profile);
+  if (!imported.unsupported.empty()) {
+    std::wstring message = L"Imported. These lines were skipped:\n";
+    for (size_t i = 0; i < imported.unsupported.size() && i < 10; ++i)
+      message += L"\n" + Widen(imported.unsupported[i]);
+    if (imported.unsupported.size() > 10)
+      message += L"\n...";
+    MessageBoxW(hwnd, message.c_str(), L"ApoGUI", MB_OK | MB_ICONINFORMATION);
+  }
+}
+
+void ExportFile(HWND hwnd) {
+  std::wstring name = g_view->PresetName();
+  auto path = PickFile(hwnd, true, (name.empty() ? L"ApoGUI" : name) + L".txt");
+  if (!path)
+    return;
+  apo::Profile profile = apo::EqualizerOnly(g_view->GetProfile());
+  if (!apo::SaveConfig(*path, apo::ToApoConfig(profile)))
+    ShowError(hwnd, L"Couldn't write " + path->wstring());
+}
+
+void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
+  bool storage = !g_profilePath.empty();
+  std::vector<std::wstring> names =
+      storage ? apo::ListPresets(PresetFolder()) : std::vector<std::wstring>{};
+  g_view->SetPresetNames(names);
+  std::wstring current = g_view->PresetName();
+  bool hasCurrent = storage && !current.empty();
+
+  HMENU menu = CreatePopupMenu();
+  for (size_t i = 0; i < names.size(); ++i)
+    AppendMenuW(menu, MF_STRING | (names[i] == current ? MF_CHECKED : 0),
+                kFirstPreset + i, names[i].c_str());
+  if (names.empty())
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"No saved presets");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING | (hasCurrent ? 0 : MF_GRAYED), kSave, L"Save");
+  AppendMenuW(menu, MF_STRING | (storage ? 0 : MF_GRAYED), kSaveAs,
+              L"Save as new preset...");
+  AppendMenuW(menu, MF_STRING | (hasCurrent ? 0 : MF_GRAYED), kRename,
+              L"Rename...");
+  AppendMenuW(menu, MF_STRING | (hasCurrent ? 0 : MF_GRAYED), kDelete,
+              L"Delete");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kImport, L"Import from file...");
+  AppendMenuW(menu, MF_STRING, kExport, L"Export to file...");
+
+  UINT id = ShowMenu(hwnd, menu, anchor);
+  if (id >= kFirstPreset && id - kFirstPreset < names.size()) {
+    const std::wstring &name = names[id - kFirstPreset];
+    if (auto preset = apo::LoadPreset(PresetFolder(), name))
+      g_view->LoadPreset(*preset, name);
+    else
+      ShowError(hwnd, L"Couldn't read the preset " + name + L".");
+    return;
+  }
+  switch (id) {
+  case kSave:
+    if (!apo::SavePreset(PresetFolder(), current, g_view->GetProfile()))
+      ShowError(hwnd, L"Couldn't save the preset.");
+    break;
+  case kSaveAs:
+    g_view->BeginNameEdit(false);
+    break;
+  case kRename:
+    g_view->BeginNameEdit(true);
+    break;
+  case kDelete: {
+    std::wstring prompt =
+        L"Delete the preset \"" + current + L"\"? This can't be undone.";
+    if (MessageBoxW(hwnd, prompt.c_str(), L"ApoGUI",
+                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+      break;
+    if (apo::DeletePreset(PresetFolder(), current))
+      g_view->SetPresetName(L"");
+    else
+      ShowError(hwnd, L"Couldn't delete the preset.");
+    RefreshPresets();
+    break;
+  }
+  case kImport:
+    ImportFile(hwnd);
+    break;
+  case kExport:
+    ExportFile(hwnd);
+    break;
+  default:
+    break;
+  }
+}
+
+void ShowDeviceMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
+  std::vector<apo::AudioDevice> devices = apo::ListOutputDevices();
+  const std::string &current = g_view->GetProfile().device;
+  bool found = current.empty();
+
+  HMENU menu = CreatePopupMenu();
+  AppendMenuW(menu, MF_STRING | (current.empty() ? MF_CHECKED : 0), 1,
+              L"All devices");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  for (size_t i = 0; i < devices.size(); ++i) {
+    bool same = !current.empty() && apo::SameDevice(current, devices[i].apoName);
+    found = found || same;
+    AppendMenuW(menu, MF_STRING | (same ? MF_CHECKED : 0), 100 + i,
+                devices[i].name.c_str());
+  }
+  if (!found)
+    AppendMenuW(menu, MF_STRING | MF_CHECKED | MF_GRAYED, 0,
+                L"Saved device (not connected)");
+
+  UINT id = ShowMenu(hwnd, menu, anchor);
+  if (id == 1)
+    g_view->SetDevice("");
+  else if (id >= 100 && id - 100 < devices.size() &&
+           !apo::SameDevice(current, devices[id - 100].apoName))
+    g_view->SetDevice(devices[id - 100].apoName);
+}
+
+void ShowChannelMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
+  const std::string &current = g_view->GetProfile().channel;
+  HMENU menu = CreatePopupMenu();
+  bool found = false;
+  for (size_t i = 0; i < std::size(apo::kChannels); ++i) {
+    bool same = current == apo::kChannels[i].code;
+    found = found || same;
+    AppendMenuW(menu, MF_STRING | (same ? MF_CHECKED : 0), 1 + i,
+                apo::kChannels[i].label);
+    if (i == 0)
+      AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  }
+  if (!found)
+    AppendMenuW(menu, MF_STRING | MF_CHECKED | MF_GRAYED, 0,
+                apo::ChannelText(current).c_str());
+  UINT id = ShowMenu(hwnd, menu, anchor);
+  if (id >= 1 && id - 1 < std::size(apo::kChannels))
+    g_view->SetChannel(apo::kChannels[id - 1].code);
+}
+
+void HandleAction(HWND hwnd, const apo::ViewAction &action) {
+  using Kind = apo::ViewAction::Kind;
+  switch (action.kind) {
+  case Kind::PresetMenu:
+    ShowPresetMenu(hwnd, action.anchor);
+    break;
+  case Kind::DeviceMenu:
+    ShowDeviceMenu(hwnd, action.anchor);
+    break;
+  case Kind::ChannelMenu:
+    ShowChannelMenu(hwnd, action.anchor);
+    break;
+  case Kind::SaveAs:
+    if (apo::SavePreset(PresetFolder(), action.name, g_view->GetProfile()))
+      g_view->SetPresetName(action.name);
+    else
+      ShowError(hwnd, L"Couldn't save the preset.");
+    RefreshPresets();
+    break;
+  case Kind::Rename:
+    if (apo::RenamePreset(PresetFolder(), g_view->PresetName(), action.name))
+      g_view->SetPresetName(action.name);
+    else
+      ShowError(hwnd, L"Couldn't rename the preset.");
+    RefreshPresets();
+    break;
+  }
+}
+
 void Draw(HWND hwnd) {
   ID2D1DeviceContext *ctx = g_renderer.Context();
   D2D1_SIZE_F size = ctx->GetSize();
@@ -192,6 +442,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (!g_renderer.Initialize(hwnd) || !g_text.Initialize())
       return -1;
     g_view = CreateView(hwnd);
+    RefreshPresets();
     ApplyAppearance(hwnd);
     SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                  SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
@@ -341,6 +592,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  apo::AllowDarkMenus();
 
   int argc = 0;
   LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
