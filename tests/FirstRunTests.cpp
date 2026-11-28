@@ -53,12 +53,23 @@ TEST_CASE("Import collects device, preamp and bands") {
 }
 
 TEST_CASE("Import flags lines it can't represent") {
-  apo::ApoConfig config = apo::ParseConfig("Channel: L\r\n"
-                                           "GraphicEQ: 25 0; 40 1\r\n"
-                                           "# comment\r\n"
-                                           "\r\n");
+  apo::ApoConfig config =
+      apo::ParseConfig("Filter 1: ON PK Fc 100 Hz Gain 1 dB Q 1\r\n"
+                       "Channel: L\r\n"
+                       "GraphicEQ: 25 0; 40 1\r\n"
+                       "# comment\r\n"
+                       "\r\n");
   apo::ImportResult result = apo::ImportProfile(config);
   REQUIRE(result.unsupported.size() == 2);
+}
+
+TEST_CASE("Import takes a leading channel") {
+  apo::ApoConfig config =
+      apo::ParseConfig("Channel: L R\r\n"
+                       "Filter 1: ON PK Fc 100 Hz Gain 1 dB Q 1\r\n");
+  apo::ImportResult result = apo::ImportProfile(config);
+  REQUIRE(result.unsupported.empty());
+  REQUIRE(result.profile.channel == "L R");
 }
 
 TEST_CASE("First-time setup imports, backs up and switches config.txt") {

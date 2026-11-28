@@ -80,8 +80,14 @@ ImportResult ImportProfile(const ApoConfig &resolved) {
         result.profile.device = std::string(*device);
         continue;
       }
-      if (auto channel = ValueOf(line, "Channel:"); channel && IsAll(*channel))
-        continue;
+      if (auto channel = ValueOf(line, "Channel:")) {
+        if (IsAll(*channel))
+          continue;
+        if (result.profile.channel.empty() && result.profile.bands.empty()) {
+          result.profile.channel = std::string(*channel);
+          continue;
+        }
+      }
       result.unsupported.push_back(raw);
     }
   }

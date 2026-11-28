@@ -4,6 +4,7 @@ add_executable(apo_core_tests
   BiquadTests.cpp
   ConfigFileTests.cpp
   FirstRunTests.cpp
+  PresetsTests.cpp
   ProfileTests.cpp
   ValueParseTests.cpp
 )

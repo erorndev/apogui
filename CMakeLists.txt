@@ -28,6 +28,8 @@ add_library(apo_core
   src/core/ApoConfig.h
   src/core/ApoInstall.cpp
   src/core/ApoInstall.h
+  src/core/AudioDevices.cpp
+  src/core/AudioDevices.h
   src/core/Band.cpp
   src/core/Band.h
   src/core/ConfigFile.cpp
@@ -35,6 +37,8 @@ add_library(apo_core
   src/core/FirstRun.cpp
   src/core/FirstRun.h
   src/core/Profile.cpp
+  src/core/Presets.cpp
+  src/core/Presets.h
   src/core/Profile.h
   src/core/TextFile.cpp
   src/core/TextFile.h
@@ -46,7 +50,8 @@ add_library(apo_core
   src/dsp/Response.h
 )
 target_include_directories(apo_core PUBLIC src)
-target_link_libraries(apo_core PUBLIC ryml::ryml kissfft::kissfft)
+target_link_libraries(apo_core PUBLIC ryml::ryml kissfft::kissfft ole32 propsys)
+target_compile_definitions(apo_core PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 
 add_executable(ApoGUI WIN32
   src/Main.cpp
@@ -61,8 +66,9 @@ add_executable(ApoGUI WIN32
   src/ui/Renderer.cpp
   src/ui/Renderer.h
   src/ui/ResponseCurve.cpp
-  src/ui/TitleBar.cpp
   src/ui/ResponseCurve.h
+  src/ui/TitleBar.cpp
+  src/ui/TitleBar.h
   src/ui/Text.cpp
   src/ui/Text.h
   src/ui/Theme.h

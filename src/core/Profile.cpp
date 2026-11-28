@@ -1,16 +1,23 @@
 #include "core/Profile.h"
 
 #include "core/TextFile.h"
+#include "dsp/Response.h"
 
 #include <ryml.hpp>
 #include <ryml_std.hpp>
 
+#include <algorithm>
 #include <charconv>
+#include <cmath>
+#include <utility>
 #include <exception>
 #include <format>
 
 namespace apo {
 namespace {
+
+constexpr int kClipSamples = 512;
+constexpr double kClipSampleRate = 48000.0;
 
 std::string_view View(ryml::csubstr s) { return {s.str, s.len}; }
 
@@ -102,6 +109,24 @@ std::optional<Profile> ParseProfile(std::string_view yaml) {
       profile.device = std::string(View(device.val()));
     }
 
+    for (auto [key, target] : {std::pair{"channel", &profile.channel},
+                               std::pair{"preset", &profile.preset}}) {
+      ryml::ConstNodeRef node = root.find_child(ryml::to_csubstr(key));
+      if (!node.readable())
+        continue;
+      if (!node.has_val())
+        return std::nullopt;
+      *target = std::string(View(node.val()));
+    }
+
+    ryml::ConstNodeRef clipping = root.find_child("prevent_clipping");
+    if (clipping.readable()) {
+      auto value = ReadBool(clipping);
+      if (!value)
+        return std::nullopt;
+      profile.preventClipping = *value;
+    }
+
     ryml::ConstNodeRef preamp = root.find_child("preamp");
     if (preamp.readable()) {
       auto value = ReadDouble(preamp);
@@ -133,6 +158,12 @@ std::string SerializeProfile(const Profile &profile) {
   root.set_map();
   if (!profile.device.empty())
     root["device"].set_val(Arena(tree, profile.device));
+  if (!profile.channel.empty())
+    root["channel"].set_val(Arena(tree, profile.channel));
+  if (!profile.preset.empty())
+    root["preset"].set_val(Arena(tree, profile.preset));
+  if (profile.preventClipping)
+    root["prevent_clipping"].set_val("true");
   root["preamp"].set_val(Arena(tree, std::format("{}", profile.preampDb)));
 
   ryml::NodeRef bands = root["bands"];
@@ -155,10 +186,31 @@ ApoConfig ToApoConfig(const Profile &profile) {
   ApoConfig config;
   if (!profile.device.empty())
     config.entries.emplace_back("Device: " + profile.device);
+  if (!profile.channel.empty())
+    config.entries.emplace_back("Channel: " + profile.channel);
   config.entries.emplace_back(Preamp{profile.preampDb});
   for (const Band &band : profile.bands)
     config.entries.emplace_back(band);
   return config;
+}
+
+double ClipSafePreampDb(const Profile &profile) {
+  ApoConfig config;
+  for (const Band &band : profile.bands)
+    config.entries.emplace_back(band);
+  double peak = 0.0;
+  for (int i = 0; i <= kClipSamples; ++i) {
+    double hz = 20.0 * std::pow(1000.0, static_cast<double>(i) / kClipSamples);
+    peak = std::max(peak, ResponseDb(config, hz, kClipSampleRate));
+  }
+  return peak <= 0.0 ? 0.0 : -std::ceil(peak * 10.0 - 1e-9) / 10.0;
+}
+
+Profile EqualizerOnly(Profile profile) {
+  profile.device.clear();
+  profile.channel.clear();
+  profile.preset.clear();
+  return profile;
 }
 
 std::optional<Profile> LoadProfile(const std::filesystem::path &path) {
