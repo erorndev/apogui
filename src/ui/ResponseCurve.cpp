@@ -4,6 +4,7 @@
 
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <string>
@@ -191,9 +192,9 @@ double CurvePlot::DbPerPixel() const {
 
 D2D1_POINT_2F MarkerCenter(const CurvePlot &plot, const ApoConfig &config,
                            const Band &band) {
-  return D2D1::Point2F(
-      plot.X(band.frequencyHz),
-      plot.Y(ResponseDb(config, band.frequencyHz, kSampleRate)));
+  float y = plot.Y(ResponseDb(config, band.frequencyHz, kSampleRate));
+  return D2D1::Point2F(plot.X(band.frequencyHz),
+                       std::clamp(y, plot.area.top, plot.area.bottom));
 }
 
 void DrawResponseCurve(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
@@ -205,16 +206,10 @@ void DrawResponseCurve(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
 
   DrawAxes(ctx, text, brushes, palette, plot, rect);
 
-  D2D1_RECT_F clip = plot.area;
-  float pad = kMarkerRadius + kSelectionRing + 2.0f;
-  clip.left -= pad;
-  clip.right += pad;
-  clip.top -= pad;
-  clip.bottom += pad;
-  ctx->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+  ctx->PushAxisAlignedClip(plot.area, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
   DrawCurve(ctx, brushes, palette, config, plot);
-  DrawMarkers(ctx, text, brushes, palette, config, plot, state);
   ctx->PopAxisAlignedClip();
+  DrawMarkers(ctx, text, brushes, palette, config, plot, state);
 }
 
 }
