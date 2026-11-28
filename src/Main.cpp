@@ -1278,6 +1278,12 @@ void HandleAction(HWND hwnd, const apo::ViewAction &action) {
 }
 
 void Draw(HWND hwnd) {
+  float dpi = static_cast<float>(GetDpiForWindow(hwnd));
+  if (dpi != g_renderer.Dpi())
+    g_renderer.SetDpi(dpi);
+  RECT client{};
+  GetClientRect(hwnd, &client);
+  g_renderer.Resize(client.right, client.bottom);
   ID2D1DeviceContext *ctx = g_renderer.Context();
   D2D1_SIZE_F size = ctx->GetSize();
   float top = apo::theme::kTitleBarHeight;

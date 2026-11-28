@@ -53,6 +53,10 @@ bool Renderer::Initialize(HWND hwnd) {
 void Renderer::Resize(UINT width, UINT height) {
   if (!swapChain_ || width == 0 || height == 0)
     return;
+  DXGI_SWAP_CHAIN_DESC1 desc{};
+  if (SUCCEEDED(swapChain_->GetDesc1(&desc)) && desc.Width == width &&
+      desc.Height == height)
+    return;
   d2dContext_->SetTarget(nullptr);
   swapChain_->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0);
   CreateTargetBitmap();
