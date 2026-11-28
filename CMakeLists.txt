@@ -58,6 +58,7 @@ target_link_libraries(apo_core PUBLIC ryml::ryml kissfft::kissfft ole32 propsys)
 target_compile_definitions(apo_core PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 
 add_executable(ApoGUI WIN32
+  src/ApoGUI.rc
   src/Main.cpp
   src/ui/Appearance.cpp
   src/ui/Appearance.h
