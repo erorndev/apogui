@@ -91,6 +91,8 @@ struct UpdateResult {
   bool manual = false;
 };
 constexpr UINT kUpdateChecked = WM_APP + 4;
+constexpr UINT kUpdateDownloaded = WM_APP + 5;
+bool g_downloading = false;
 constexpr UINT kDevicesChanged = WM_APP + 3;
 constexpr UINT_PTR kSpectrumTimer = 2;
 constexpr UINT kSpectrumIntervalMs = 33;
@@ -1304,9 +1306,19 @@ void InstallUpdate(HWND hwnd) {
   if (MessageBoxW(hwnd, prompt.c_str(), L"ApoGUI",
                   MB_YESNO | MB_ICONQUESTION) != IDYES)
     return;
-  HCURSOR old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
-  auto body = apo::HttpGet(g_update->downloadUrl);
-  SetCursor(old);
+  if (g_downloading)
+    return;
+  g_downloading = true;
+  std::thread([hwnd, url = g_update->downloadUrl] {
+    auto *body = new std::optional<std::string>(apo::HttpGet(url));
+    if (!PostMessageW(hwnd, kUpdateDownloaded, 0,
+                      reinterpret_cast<LPARAM>(body)))
+      delete body;
+  }).detach();
+}
+
+void FinishUpdate(HWND hwnd, const std::optional<std::string> &body) {
+  g_downloading = false;
   if (!body || body->size() < 100000 || !body->starts_with("MZ")) {
     ShowError(hwnd, L"Couldn't download the update. Try again later.");
     return;
@@ -1416,7 +1428,10 @@ void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(crossfeed),
               L"Headphone crossfeed");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  if (HasUpdate())
+  if (g_downloading)
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, kMoreUpdate,
+                L"Downloading update...");
+  else if (HasUpdate())
     AppendMenuW(menu, MF_STRING, kMoreUpdate,
                 (L"Update to " + FromUtf8(g_update->version)).c_str());
   else
@@ -1981,6 +1996,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     else
       MessageBoxW(hwnd, L"You have the latest version of ApoGUI.", L"ApoGUI",
                   MB_OK | MB_ICONINFORMATION);
+    return 0;
+  }
+  case kUpdateDownloaded: {
+    std::unique_ptr<std::optional<std::string>> body(
+        reinterpret_cast<std::optional<std::string> *>(lp));
+    FinishUpdate(hwnd, *body);
     return 0;
   }
   case kDevicesChanged:
