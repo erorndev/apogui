@@ -16,6 +16,7 @@
 #include "core/Profile.h"
 #include "ui/Appearance.h"
 #include "ui/MainView.h"
+#include "ui/PopupMenu.h"
 #include "ui/Renderer.h"
 #include "ui/Text.h"
 #include "ui/TitleBar.h"
@@ -26,6 +27,7 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <commctrl.h>
+#include <dwmapi.h>
 #include <uxtheme.h>
 #include <windowsx.h>
 #include <wrl/client.h>
@@ -566,8 +568,10 @@ void ShowPickerTargetMenu(HeadphonePicker &p) {
   }
   RECT r;
   GetWindowRect(p.target, &r);
-  UINT id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
-                           r.left, r.bottom, 0, p.window, nullptr);
+  UINT id = apo::ShowPopupMenu(p.window, menu,
+                               POINT{r.left, r.bottom + static_cast<LONG>(
+                                                     4 * p.scale)},
+                               apo::MenuAnchor::TopLeft, g_palette);
   DestroyMenu(menu);
   if (id == 0 || id - 1 == p.targetIndex)
     return;
@@ -888,9 +892,9 @@ UINT ShowMenu(HWND hwnd, HMENU menu, const D2D1_RECT_F &anchor) {
           static_cast<LONG>((anchor.bottom + apo::theme::kTitleBarHeight) *
                             scale)};
   ClientToScreen(hwnd, &p);
-  UINT id = static_cast<UINT>(TrackPopupMenuEx(
-      menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, p.x, p.y, hwnd,
-      nullptr));
+  p.y += static_cast<LONG>(4 * scale);
+  UINT id = apo::ShowPopupMenu(hwnd, menu, p, apo::MenuAnchor::TopLeft,
+                               g_palette);
   DestroyMenu(menu);
   return id;
 }
@@ -1249,9 +1253,8 @@ void ShowTrayMenu(HWND hwnd) {
   POINT p;
   GetCursorPos(&p);
   SetForegroundWindow(hwnd);
-  UINT id = static_cast<UINT>(TrackPopupMenuEx(
-      menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, p.x, p.y, hwnd,
-      nullptr));
+  UINT id = apo::ShowPopupMenu(hwnd, menu, p, apo::MenuAnchor::BottomLeft,
+                               g_palette);
   DestroyMenu(menu);
 
   if (id == kTrayOpen) {

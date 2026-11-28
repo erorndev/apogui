@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ApoGUI VERSION 0.3.2 LANGUAGES CXX)
+project(ApoGUI VERSION 0.4.0 LANGUAGES CXX)
 
 if(NOT WIN32)
   message(FATAL_ERROR "ApoGUI targets Windows only (Direct2D, DirectWrite, D3D11).")
@@ -84,6 +84,8 @@ add_executable(ApoGUI WIN32
   src/ui/LoopbackCapture.h
   src/ui/MainView.cpp
   src/ui/MainView.h
+  src/ui/PopupMenu.cpp
+  src/ui/PopupMenu.h
   src/ui/Renderer.cpp
   src/ui/Renderer.h
   src/ui/ResponseCurve.cpp
