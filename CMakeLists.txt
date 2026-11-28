@@ -37,6 +37,8 @@ add_library(apo_core
   src/core/FirstRun.cpp
   src/core/FirstRun.h
   src/core/Profile.cpp
+  src/core/PeaceImport.cpp
+  src/core/PeaceImport.h
   src/core/Presets.cpp
   src/core/Presets.h
   src/core/Profile.h

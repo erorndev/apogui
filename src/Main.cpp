@@ -1,6 +1,7 @@
 #include "core/ApoInstall.h"
 #include "core/AudioDevices.h"
 #include "core/ConfigFile.h"
+#include "core/PeaceImport.h"
 #include "core/Presets.h"
 #include "ui/Channels.h"
 #include "core/FirstRun.h"
@@ -19,7 +20,9 @@
 
 #include <cwchar>
 
+#include <algorithm>
 #include <filesystem>
+#include <format>
 #include <memory>
 #include <string>
 
@@ -226,9 +229,12 @@ std::optional<std::filesystem::path> PickFile(HWND hwnd, bool save,
                               nullptr, CLSCTX_INPROC_SERVER,
                               IID_PPV_ARGS(&dialog))))
     return std::nullopt;
-  COMDLG_FILTERSPEC filters[] = {{L"Equalizer APO config", L"*.txt"},
-                                 {L"All files", L"*.*"}};
-  dialog->SetFileTypes(2, filters);
+  COMDLG_FILTERSPEC openFilters[] = {
+      {L"Equalizer APO or Peace files", L"*.txt;*.peace"},
+      {L"All files", L"*.*"}};
+  COMDLG_FILTERSPEC saveFilters[] = {{L"Equalizer APO config", L"*.txt"},
+                                     {L"All files", L"*.*"}};
+  dialog->SetFileTypes(2, save ? saveFilters : openFilters);
   dialog->SetDefaultExtension(L"txt");
   if (save)
     dialog->SetFileName(name.c_str());
@@ -249,14 +255,52 @@ enum PresetCommand : UINT {
   kDelete,
   kImport,
   kExport,
+  kImportPeace,
   kFirstPreset = 1000,
 };
+
+void ImportPeacePresets(HWND hwnd) {
+  std::filesystem::path dir = g_profilePath.parent_path();
+  std::vector<std::wstring> existing = apo::ListPresets(PresetFolder());
+  int added = 0;
+  int skipped = 0;
+  int partial = 0;
+  std::error_code ec;
+  for (const auto &entry : std::filesystem::directory_iterator(dir, ec)) {
+    if (entry.path().extension() != L".peace")
+      continue;
+    std::wstring name = entry.path().stem().wstring();
+    bool taken = std::ranges::any_of(existing, [&](const std::wstring &e) {
+      return _wcsicmp(e.c_str(), name.c_str()) == 0;
+    });
+    apo::ImportResult imported = apo::ImportFile(entry.path());
+    if (taken || !apo::IsValidPresetName(name) ||
+        !apo::SavePreset(PresetFolder(), name, imported.profile)) {
+      ++skipped;
+      continue;
+    }
+    ++added;
+    if (!imported.unsupported.empty())
+      ++partial;
+  }
+  RefreshPresets();
+  std::wstring message = std::format(L"Imported {} Peace presets.", added);
+  if (skipped)
+    message += std::format(L" {} were skipped because a preset with that "
+                           L"name already exists.",
+                           skipped);
+  if (partial)
+    message += std::format(L" {} use per-speaker settings or filter types "
+                           L"that weren't imported.",
+                           partial);
+  MessageBoxW(hwnd, message.c_str(), L"ApoGUI", MB_OK | MB_ICONINFORMATION);
+}
 
 void ImportFile(HWND hwnd) {
   auto path = PickFile(hwnd, false, L"");
   if (!path)
     return;
-  apo::ImportResult imported = apo::ImportProfile(apo::LoadResolved(*path));
+  apo::ImportResult imported = apo::ImportFile(*path);
   if (imported.profile.bands.empty() && imported.profile.preampDb == 0.0) {
     ShowError(hwnd, L"No filters were found in this file.");
     return;
@@ -307,6 +351,8 @@ void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, kImport, L"Import from file...");
   AppendMenuW(menu, MF_STRING, kExport, L"Export to file...");
+  AppendMenuW(menu, MF_STRING | (storage ? 0 : MF_GRAYED), kImportPeace,
+              L"Import Peace presets");
 
   UINT id = ShowMenu(hwnd, menu, anchor);
   if (id >= kFirstPreset && id - kFirstPreset < names.size()) {
@@ -346,6 +392,9 @@ void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
     break;
   case kExport:
     ExportFile(hwnd);
+    break;
+  case kImportPeace:
+    ImportPeacePresets(hwnd);
     break;
   default:
     break;
