@@ -56,6 +56,7 @@ TEST_CASE("Import flags lines it can't represent") {
   apo::ApoConfig config =
       apo::ParseConfig("Filter 1: ON PK Fc 100 Hz Gain 1 dB Q 1\r\n"
                        "Channel: L\r\n"
+                       "Preamp: -2 dB\r\n"
                        "GraphicEQ: 25 0; 40 1\r\n"
                        "# comment\r\n"
                        "\r\n");
@@ -81,7 +82,27 @@ TEST_CASE("Import takes a leading channel") {
                        "Filter 1: ON PK Fc 100 Hz Gain 1 dB Q 1\r\n");
   apo::ImportResult result = apo::ImportProfile(config);
   REQUIRE(result.unsupported.empty());
-  REQUIRE(result.profile.channel == "L R");
+  REQUIRE(result.profile.bands.empty());
+  REQUIRE(result.profile.channels.size() == 1);
+  REQUIRE(result.profile.channels[0].channel == "L R");
+  REQUIRE(result.profile.channels[0].bands.size() == 1);
+}
+
+TEST_CASE("Import splits channel sections") {
+  apo::ApoConfig config =
+      apo::ParseConfig("Filter 1: ON PK Fc 100 Hz Gain 1 dB Q 1\r\n"
+                       "Channel: L\r\n"
+                       "Filter 2: ON PK Fc 200 Hz Gain 2 dB Q 1\r\n"
+                       "Channel: SUB\r\n"
+                       "Filter 3: ON PK Fc 50 Hz Gain 3 dB Q 1\r\n"
+                       "Channel: all\r\n"
+                       "Filter 4: ON PK Fc 400 Hz Gain 4 dB Q 1\r\n");
+  apo::ImportResult result = apo::ImportProfile(config);
+  REQUIRE(result.unsupported.empty());
+  REQUIRE(result.profile.bands.size() == 2);
+  REQUIRE(result.profile.channels.size() == 2);
+  REQUIRE(result.profile.channels[1].channel == "SUB");
+  REQUIRE(result.profile.channels[1].bands[0].gainDb == 3.0);
 }
 
 TEST_CASE("First-time setup imports, backs up and switches config.txt") {

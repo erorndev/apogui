@@ -113,15 +113,29 @@ void DrawCurve(ID2D1DeviceContext *ctx, Brushes &brushes,
   }
 }
 
+void DrawReference(ID2D1DeviceContext *ctx, Brushes &brushes,
+                   const Palette &palette, const ApoConfig &config,
+                   const CurvePlot &plot) {
+  ID2D1SolidColorBrush *ink = brushes.Get(ctx, palette.secondaryLabel);
+  D2D1_POINT_2F previous{};
+  bool first = true;
+  for (float x = plot.area.left; x <= plot.area.right; x += 2.0f) {
+    D2D1_POINT_2F point = D2D1::Point2F(
+        x, plot.Y(ResponseDb(config, plot.HzAt(x), kSampleRate)));
+    if (!first)
+      ctx->DrawLine(previous, point, ink, 1.0f);
+    previous = point;
+    first = false;
+  }
+}
+
 void DrawMarkers(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
                  const Palette &palette, const ApoConfig &config,
                  const CurvePlot &plot, const CurveState &state) {
-  size_t index = 0;
-  for (const ConfigEntry &entry : config.entries) {
-    const auto *band = std::get_if<Band>(&entry);
-    if (!band)
-      continue;
-    size_t current = index++;
+  if (!state.markers)
+    return;
+  for (size_t current = 0; current < state.markers->size(); ++current) {
+    const Band *band = &(*state.markers)[current];
     if (band->frequencyHz < kCurveMinHz || band->frequencyHz > kCurveMaxHz)
       continue;
 
@@ -207,6 +221,8 @@ void DrawResponseCurve(ID2D1DeviceContext *ctx, Text &text, Brushes &brushes,
   DrawAxes(ctx, text, brushes, palette, plot, rect);
 
   ctx->PushAxisAlignedClip(plot.area, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+  if (state.reference)
+    DrawReference(ctx, brushes, palette, *state.reference, plot);
   DrawCurve(ctx, brushes, palette, config, plot);
   ctx->PopAxisAlignedClip();
   DrawMarkers(ctx, text, brushes, palette, config, plot, state);

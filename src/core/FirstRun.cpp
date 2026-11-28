@@ -4,6 +4,7 @@
 #include "core/TextFile.h"
 
 #include <cctype>
+#include <format>
 
 namespace apo {
 namespace {
@@ -66,11 +67,16 @@ ApoConfig LoadResolved(const std::filesystem::path &file) {
 
 ImportResult ImportProfile(const ApoConfig &resolved) {
   ImportResult result;
+  std::vector<Band> *target = &result.profile.bands;
   for (const ConfigEntry &entry : resolved.entries) {
     if (const auto *preamp = std::get_if<Preamp>(&entry)) {
-      result.profile.preampDb += preamp->gainDb;
+      if (target == &result.profile.bands)
+        result.profile.preampDb += preamp->gainDb;
+      else
+        result.unsupported.push_back(
+            std::format("Preamp: {} dB (per channel)", preamp->gainDb));
     } else if (const auto *band = std::get_if<Band>(&entry)) {
-      result.profile.bands.push_back(*band);
+      target->push_back(*band);
     } else {
       const std::string &raw = std::get<std::string>(entry);
       std::string_view line = Trim(raw);
@@ -81,12 +87,18 @@ ImportResult ImportProfile(const ApoConfig &resolved) {
         continue;
       }
       if (auto channel = ValueOf(line, "Channel:")) {
-        if (IsAll(*channel))
-          continue;
-        if (result.profile.channel.empty() && result.profile.bands.empty()) {
-          result.profile.channel = std::string(*channel);
+        if (IsAll(*channel)) {
+          target = &result.profile.bands;
           continue;
         }
+        std::string code(*channel);
+        ChannelEq *eq = FindChannel(result.profile, code);
+        if (!eq) {
+          result.profile.channels.push_back(ChannelEq{code, {}});
+          eq = &result.profile.channels.back();
+        }
+        target = &eq->bands;
+        continue;
       }
       result.unsupported.push_back(raw);
     }

@@ -60,6 +60,7 @@ public:
   void ImportProfile(Profile imported);
   void SetDevice(const std::string &device);
   void SetChannel(const std::string &channel);
+  const std::string &Channel() const { return channel_; }
   void BeginNameEdit(bool rename);
   bool SetConfigWarning(bool warning);
   void SetEnabled(bool enabled);
@@ -118,6 +119,9 @@ private:
   void ReplaceEqualizer(Profile next);
   void RebuildRows();
   void Refresh();
+  void UpdateCurve();
+  std::vector<Band> &Bands();
+  const std::vector<Band> &Bands() const;
   bool PressButton(Button button);
   void DrawButton(ID2D1DeviceContext *ctx, Text &text, Button button,
                   const D2D1_RECT_F &rect, std::wstring_view label, Color ink,
@@ -141,6 +145,8 @@ private:
 
   Profile profile_;
   ApoConfig config_;
+  std::optional<ApoConfig> reference_;
+  std::string channel_;
   std::wstring message_;
   Palette palette_ = theme::kDark;
   bool stacked_ = false;

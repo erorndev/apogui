@@ -56,3 +56,22 @@ TEST_CASE("Peace import flags what it can't represent") {
   REQUIRE(result.profile.bands.empty());
   REQUIRE(result.unsupported.size() == 2);
 }
+
+TEST_CASE("Peace speaker gains become channel sections") {
+  apo::ImportResult result = apo::ImportPeace("[Frequencies]\r\n"
+                                              "Frequency1=100\r\n"
+                                              "Frequency2=1000\r\n"
+                                              "[Gains]\r\n"
+                                              "Gain1=1\r\n"
+                                              "[Gains4]\r\n"
+                                              "Gain1=0\r\n"
+                                              "Gain2=5\r\n"
+                                              "[Speakers]\r\n"
+                                              "SpeakerTargets4=SUB\r\n");
+  REQUIRE(result.unsupported.empty());
+  REQUIRE(result.profile.bands.size() == 2);
+  REQUIRE(result.profile.channels.size() == 1);
+  REQUIRE(result.profile.channels[0].channel == "SUB");
+  REQUIRE(result.profile.channels[0].bands.size() == 1);
+  REQUIRE(result.profile.channels[0].bands[0].gainDb == 5.0);
+}

@@ -697,23 +697,40 @@ void ShowDeviceMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
 }
 
 void ShowChannelMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
-  const std::string &current = g_view->GetProfile().channel;
+  const apo::Profile &profile = g_view->GetProfile();
+  std::string current = g_view->Channel();
+  auto countText = [](size_t count) {
+    return count == 0 ? std::wstring()
+                      : std::format(L"\t{} band{}", count,
+                                    count == 1 ? L"" : L"s");
+  };
+
+  std::vector<std::string> codes;
+  for (const apo::ChannelChoice &choice : apo::kChannels)
+    codes.push_back(choice.code);
+  for (const apo::ChannelEq &eq : profile.channels) {
+    if (std::ranges::find(codes, eq.channel) == codes.end())
+      codes.push_back(eq.channel);
+  }
+  if (std::ranges::find(codes, current) == codes.end())
+    codes.push_back(current);
+
   HMENU menu = CreatePopupMenu();
-  bool found = false;
-  for (size_t i = 0; i < std::size(apo::kChannels); ++i) {
-    bool same = current == apo::kChannels[i].code;
-    found = found || same;
-    AppendMenuW(menu, MF_STRING | (same ? MF_CHECKED : 0), 1 + i,
-                apo::kChannels[i].label);
+  for (size_t i = 0; i < codes.size(); ++i) {
+    size_t count = 0;
+    if (codes[i].empty())
+      count = profile.bands.size();
+    else if (const apo::ChannelEq *eq = apo::FindChannel(profile, codes[i]))
+      count = eq->bands.size();
+    std::wstring label = apo::ChannelText(codes[i]) + countText(count);
+    AppendMenuW(menu, MF_STRING | (codes[i] == current ? MF_CHECKED : 0),
+                1 + i, label.c_str());
     if (i == 0)
       AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   }
-  if (!found)
-    AppendMenuW(menu, MF_STRING | MF_CHECKED | MF_GRAYED, 0,
-                apo::ChannelText(current).c_str());
   UINT id = ShowMenu(hwnd, menu, anchor);
-  if (id >= 1 && id - 1 < std::size(apo::kChannels))
-    g_view->SetChannel(apo::kChannels[id - 1].code);
+  if (id >= 1 && id - 1 < codes.size())
+    g_view->SetChannel(codes[id - 1]);
 }
 
 void HandleAction(HWND hwnd, const apo::ViewAction &action) {

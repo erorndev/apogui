@@ -17,7 +17,8 @@ fs::path FreshDir(const char *name) {
 apo::Profile Sample() {
   apo::Profile profile;
   profile.device = "Speakers {00000000-0000-0000-0000-000000000001}";
-  profile.channel = "L";
+  profile.channels.push_back(
+      {"L", {{apo::Band::Type::Peaking, 1000.0, 2.0, 1.0, true}}});
   profile.preset = "Old";
   profile.preampDb = -3.0;
   profile.bands.push_back({apo::Band::Type::Peaking, 100.0, 3.0, 1.0, true});
@@ -44,7 +45,7 @@ TEST_CASE("Presets save only the equalizer and list sorted") {
   auto loaded = apo::LoadPreset(dir, L"rock");
   REQUIRE(loaded);
   REQUIRE(loaded->device.empty());
-  REQUIRE(loaded->channel.empty());
+  REQUIRE(loaded->channels == Sample().channels);
   REQUIRE(loaded->preset.empty());
   REQUIRE(loaded->bands == Sample().bands);
 }
@@ -61,9 +62,13 @@ TEST_CASE("Presets rename and delete") {
 
 TEST_CASE("Clip-safe preamp offsets the loudest boost") {
   apo::Profile profile = Sample();
+  profile.channels.clear();
   REQUIRE(apo::ClipSafePreampDb(profile) == -3.0);
   profile.bands[0].gainDb = -4.0;
   REQUIRE(apo::ClipSafePreampDb(profile) == 0.0);
+  profile.channels.push_back(
+      {"SUB", {{apo::Band::Type::Peaking, 5000.0, 6.0, 1.0, true}}});
+  REQUIRE(apo::ClipSafePreampDb(profile) == -6.0);
 }
 
 TEST_CASE("Profile keeps channel, preset and clipping flag") {
@@ -74,7 +79,21 @@ TEST_CASE("Profile keeps channel, preset and clipping flag") {
   REQUIRE(*parsed == profile);
 
   apo::ApoConfig config = apo::ToApoConfig(profile);
-  REQUIRE(std::get<std::string>(config.entries[1]) == "Channel: L");
+  REQUIRE(std::get<std::string>(config.entries[3]) == "Channel: L");
+  REQUIRE(std::get<std::string>(config.entries.back()) == "Channel: all");
+}
+
+TEST_CASE("Old single-channel profiles migrate to a section") {
+  auto parsed = apo::ParseProfile("channel: L\n"
+                                  "bands:\n"
+                                  "  - type: PK\n"
+                                  "    frequency: 100\n"
+                                  "    gain: 2\n"
+                                  "    q: 1\n");
+  REQUIRE(parsed);
+  REQUIRE(parsed->bands.empty());
+  REQUIRE(parsed->channels.size() == 1);
+  REQUIRE(parsed->channels[0].channel == "L");
 }
 
 TEST_CASE("A switched-off profile writes no filters") {

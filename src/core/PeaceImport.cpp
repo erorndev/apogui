@@ -85,6 +85,8 @@ std::optional<Band::Type> PeaceType(int code) {
 constexpr int kMaxPeaceBands = 64;
 constexpr int kMaxPeaceSpeakers = 32;
 constexpr double kDefaultPeaceQ = 1.0;
+constexpr const char *kSpeakerCodes[] = {"all", "L",  "R",  "C", "SUB",
+                                         "RL",  "RR", "SL", "SR"};
 
 }
 
@@ -93,39 +95,61 @@ ImportResult ImportPeace(std::string_view text) {
   ImportResult result;
   result.profile.preampDb = Number(ini, "General", "PreAmp").value_or(0.0);
 
-  for (int i = 1; i <= kMaxPeaceBands; ++i) {
-    std::string n = std::to_string(i);
-    auto hz = Number(ini, "Frequencies", "Frequency" + n);
-    if (!hz || *hz <= 0.0)
-      continue;
-    if (Number(ini, "Disabled", "Disabled" + n).value_or(0.0) != 0.0)
-      continue;
-    int code = static_cast<int>(Number(ini, "Filters", "Filter" + n).value_or(0));
-    std::optional<Band::Type> type = PeaceType(code);
-    if (!type) {
-      result.unsupported.push_back(
-          std::format("Filter {} uses a type ApoGUI can't edit yet", i));
-      continue;
+  auto readBands = [&](const std::string &suffix, bool skipFlat) {
+    std::vector<Band> bands;
+    std::string frequencies = "Frequencies" + suffix;
+    if (!ini.contains(frequencies))
+      frequencies = "Frequencies";
+    std::string filters =
+        ini.contains("Filters" + suffix) ? "Filters" + suffix : "Filters";
+    for (int i = 1; i <= kMaxPeaceBands; ++i) {
+      std::string n = std::to_string(i);
+      auto hz = Number(ini, frequencies, "Frequency" + n);
+      if (!hz || *hz <= 0.0)
+        continue;
+      if (Number(ini, "Disabled", "Disabled" + n).value_or(0.0) != 0.0)
+        continue;
+      double gain = Number(ini, "Gains" + suffix, "Gain" + n).value_or(0.0);
+      int code = static_cast<int>(Number(ini, filters, "Filter" + n).value_or(0));
+      std::optional<Band::Type> type = PeaceType(code);
+      if (skipFlat && gain == 0.0 && (!type || HasGain(*type)))
+        continue;
+      if (!type) {
+        result.unsupported.push_back(
+            std::format("Filter {} uses a type ApoGUI can't edit yet", i));
+        continue;
+      }
+      double q = Number(ini, "Qualities" + suffix, "Quality" + n)
+                     .value_or(kDefaultPeaceQ);
+      bands.push_back(Band{*type, *hz, gain, q, true});
     }
-    Band band;
-    band.type = *type;
-    band.frequencyHz = *hz;
-    band.gainDb = Number(ini, "Gains", "Gain" + n).value_or(0.0);
-    band.q = Number(ini, "Qualities", "Quality" + n).value_or(kDefaultPeaceQ);
-    result.profile.bands.push_back(band);
-  }
+    return bands;
+  };
+
+  result.profile.bands = readBands("", false);
 
   for (int speaker = 1; speaker <= kMaxPeaceSpeakers; ++speaker) {
-    auto section = ini.find("Gains" + std::to_string(speaker));
-    if (section == ini.end())
+    std::string id = std::to_string(speaker);
+    if (!ini.contains("Gains" + id))
       continue;
-    bool used = std::ranges::any_of(section->second, [](const auto &entry) {
-      return entry.second != "0";
-    });
-    if (used) {
-      result.unsupported.push_back(
-          std::format("Speaker {} has its own gains", speaker));
+    std::vector<Band> bands = readBands(id, true);
+    if (bands.empty())
+      continue;
+    std::string code;
+    auto speakers = ini.find("Speakers");
+    if (speakers != ini.end()) {
+      auto target = speakers->second.find("SpeakerTargets" + id);
+      if (target != speakers->second.end())
+        code = target->second;
     }
+    if (code.empty() && speaker < static_cast<int>(std::size(kSpeakerCodes)))
+      code = kSpeakerCodes[speaker];
+    if (code.empty() || code == "all") {
+      result.unsupported.push_back(
+          std::format("Speaker {} has no channel", speaker));
+      continue;
+    }
+    result.profile.channels.push_back(ChannelEq{code, std::move(bands)});
   }
   return result;
 }

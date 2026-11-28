@@ -91,6 +91,68 @@ std::optional<Band> ReadBand(ryml::ConstNodeRef node) {
   return band;
 }
 
+
+bool ReadBands(ryml::ConstNodeRef node, std::vector<Band> &out) {
+  if (!node.readable())
+    return true;
+  if (!node.is_seq())
+    return false;
+  for (ryml::ConstNodeRef child : node.children()) {
+    auto band = ReadBand(child);
+    if (!band)
+      return false;
+    out.push_back(*band);
+  }
+  return true;
+}
+
+std::optional<std::string> ReadString(ryml::ConstNodeRef node) {
+  if (!node.readable() || !node.has_val())
+    return std::nullopt;
+  return std::string(View(node.val()));
+}
+
+void WriteBands(ryml::Tree &tree, ryml::NodeRef bands,
+                const std::vector<Band> &list) {
+  bands.set_seq();
+  for (const Band &band : list) {
+    ryml::NodeRef node = bands.append_child();
+    node.set_map();
+    std::string_view code = TypeCode(band.type);
+    node["type"].set_val(ryml::csubstr(code.data(), code.size()));
+    node["frequency"].set_val(Arena(tree, std::format("{}", band.frequencyHz)));
+    if (HasGain(band.type))
+      node["gain"].set_val(Arena(tree, std::format("{}", band.gainDb)));
+    node["q"].set_val(Arena(tree, std::format("{}", band.q)));
+    node["enabled"].set_val(band.enabled ? "true" : "false");
+  }
+}
+
+double PeakDb(const std::vector<const std::vector<Band> *> &lists) {
+  ApoConfig config;
+  for (const auto *list : lists) {
+    for (const Band &band : *list)
+      config.entries.emplace_back(band);
+  }
+  double peak = 0.0;
+  for (int i = 0; i <= kClipSamples; ++i) {
+    double hz = 20.0 * std::pow(1000.0, static_cast<double>(i) / kClipSamples);
+    peak = std::max(peak, ResponseDb(config, hz, kClipSampleRate));
+  }
+  return peak;
+}
+
+}
+
+ChannelEq *FindChannel(Profile &profile, const std::string &channel) {
+  auto it = std::ranges::find(profile.channels, channel, &ChannelEq::channel);
+  return it == profile.channels.end() ? nullptr : &*it;
+}
+
+const ChannelEq *FindChannel(const Profile &profile,
+                             const std::string &channel) {
+  auto it = std::ranges::find(profile.channels, channel, &ChannelEq::channel);
+  return it == profile.channels.end() ? nullptr : &*it;
 }
 
 std::optional<Profile> ParseProfile(std::string_view yaml) {
@@ -102,21 +164,17 @@ std::optional<Profile> ParseProfile(std::string_view yaml) {
       return std::nullopt;
 
     Profile profile;
-    ryml::ConstNodeRef device = root.find_child("device");
-    if (device.readable()) {
-      if (!device.has_val())
-        return std::nullopt;
-      profile.device = std::string(View(device.val()));
-    }
-
-    for (auto [key, target] : {std::pair{"channel", &profile.channel},
+    std::string legacyChannel;
+    for (auto [key, target] : {std::pair{"device", &profile.device},
+                               std::pair{"channel", &legacyChannel},
                                std::pair{"preset", &profile.preset}}) {
       ryml::ConstNodeRef node = root.find_child(ryml::to_csubstr(key));
       if (!node.readable())
         continue;
-      if (!node.has_val())
+      auto value = ReadString(node);
+      if (!value)
         return std::nullopt;
-      *target = std::string(View(node.val()));
+      *target = *value;
     }
 
     for (auto [key, target] :
@@ -139,16 +197,30 @@ std::optional<Profile> ParseProfile(std::string_view yaml) {
       profile.preampDb = *value;
     }
 
-    ryml::ConstNodeRef bands = root.find_child("bands");
-    if (bands.readable()) {
-      if (!bands.is_seq())
+    if (!ReadBands(root.find_child("bands"), profile.bands))
+      return std::nullopt;
+
+    ryml::ConstNodeRef channels = root.find_child("channels");
+    if (channels.readable()) {
+      if (!channels.is_seq())
         return std::nullopt;
-      for (ryml::ConstNodeRef child : bands.children()) {
-        auto band = ReadBand(child);
-        if (!band)
+      for (ryml::ConstNodeRef child : channels.children()) {
+        if (!child.is_map())
           return std::nullopt;
-        profile.bands.push_back(*band);
+        auto code = ReadString(child.find_child("channel"));
+        if (!code || code->empty())
+          return std::nullopt;
+        ChannelEq eq{*code, {}};
+        if (!ReadBands(child.find_child("bands"), eq.bands))
+          return std::nullopt;
+        profile.channels.push_back(std::move(eq));
       }
+    }
+
+    if (!legacyChannel.empty() && !profile.bands.empty()) {
+      profile.channels.insert(profile.channels.begin(),
+                              ChannelEq{legacyChannel, profile.bands});
+      profile.bands.clear();
     }
     return profile;
   } catch (const std::exception &) {
@@ -162,8 +234,6 @@ std::string SerializeProfile(const Profile &profile) {
   root.set_map();
   if (!profile.device.empty())
     root["device"].set_val(Arena(tree, profile.device));
-  if (!profile.channel.empty())
-    root["channel"].set_val(Arena(tree, profile.channel));
   if (!profile.preset.empty())
     root["preset"].set_val(Arena(tree, profile.preset));
   if (profile.preventClipping)
@@ -171,19 +241,22 @@ std::string SerializeProfile(const Profile &profile) {
   if (!profile.enabled)
     root["enabled"].set_val("false");
   root["preamp"].set_val(Arena(tree, std::format("{}", profile.preampDb)));
+  WriteBands(tree, root["bands"], profile.bands);
 
-  ryml::NodeRef bands = root["bands"];
-  bands.set_seq();
-  for (const Band &band : profile.bands) {
-    ryml::NodeRef node = bands.append_child();
-    node.set_map();
-    std::string_view code = TypeCode(band.type);
-    node["type"].set_val(ryml::csubstr(code.data(), code.size()));
-    node["frequency"].set_val(Arena(tree, std::format("{}", band.frequencyHz)));
-    if (HasGain(band.type))
-      node["gain"].set_val(Arena(tree, std::format("{}", band.gainDb)));
-    node["q"].set_val(Arena(tree, std::format("{}", band.q)));
-    node["enabled"].set_val(band.enabled ? "true" : "false");
+  bool any = std::ranges::any_of(profile.channels, [](const ChannelEq &eq) {
+    return !eq.bands.empty();
+  });
+  if (any) {
+    ryml::NodeRef channels = root["channels"];
+    channels.set_seq();
+    for (const ChannelEq &eq : profile.channels) {
+      if (eq.bands.empty())
+        continue;
+      ryml::NodeRef node = channels.append_child();
+      node.set_map();
+      node["channel"].set_val(Arena(tree, eq.channel));
+      WriteBands(tree, node["bands"], eq.bands);
+    }
   }
   return ryml::emitrs_yaml<std::string>(tree);
 }
@@ -196,31 +269,49 @@ ApoConfig ToApoConfig(const Profile &profile) {
   }
   if (!profile.device.empty())
     config.entries.emplace_back("Device: " + profile.device);
-  if (!profile.channel.empty())
-    config.entries.emplace_back("Channel: " + profile.channel);
   config.entries.emplace_back(Preamp{profile.preampDb});
   for (const Band &band : profile.bands)
     config.entries.emplace_back(band);
+
+  bool sections = false;
+  for (const ChannelEq &eq : profile.channels) {
+    if (eq.bands.empty())
+      continue;
+    sections = true;
+    config.entries.emplace_back("Channel: " + eq.channel);
+    for (const Band &band : eq.bands)
+      config.entries.emplace_back(band);
+  }
+  if (sections)
+    config.entries.emplace_back(std::string("Channel: all"));
+  return config;
+}
+
+ApoConfig ResponseConfig(const Profile &profile, const std::string &channel) {
+  ApoConfig config;
+  config.entries.emplace_back(Preamp{profile.preampDb});
+  for (const Band &band : profile.bands)
+    config.entries.emplace_back(band);
+  if (const ChannelEq *eq = FindChannel(profile, channel)) {
+    for (const Band &band : eq->bands)
+      config.entries.emplace_back(band);
+  }
   return config;
 }
 
 double ClipSafePreampDb(const Profile &profile) {
-  ApoConfig config;
-  for (const Band &band : profile.bands)
-    config.entries.emplace_back(band);
-  double peak = 0.0;
-  for (int i = 0; i <= kClipSamples; ++i) {
-    double hz = 20.0 * std::pow(1000.0, static_cast<double>(i) / kClipSamples);
-    peak = std::max(peak, ResponseDb(config, hz, kClipSampleRate));
-  }
+  double peak = PeakDb({&profile.bands});
+  for (const ChannelEq &eq : profile.channels)
+    peak = std::max(peak, PeakDb({&profile.bands, &eq.bands}));
   return peak <= 0.0 ? 0.0 : -std::ceil(peak * 10.0 - 1e-9) / 10.0;
 }
 
 Profile EqualizerOnly(Profile profile) {
   profile.device.clear();
-  profile.channel.clear();
   profile.preset.clear();
   profile.enabled = true;
+  std::erase_if(profile.channels,
+                [](const ChannelEq &eq) { return eq.bands.empty(); });
   return profile;
 }
 

@@ -204,6 +204,7 @@ MainView::MainView(Profile profile, std::wstring message)
   YGNodeStyleSetWidth(tableHeader_, kPanelWidth);
 
   RebuildRows();
+  UpdateCurve();
 }
 
 void MainView::RebuildRows() {
@@ -212,7 +213,7 @@ void MainView::RebuildRows() {
     YGNodeFree(row);
   }
   rows_.clear();
-  for (size_t i = 0; i < profile_.bands.size(); ++i) {
+  for (size_t i = 0; i < Bands().size(); ++i) {
     YGNodeRef row = AddChild(panel_);
     YGNodeStyleSetHeight(row, kRowHeight);
     YGNodeStyleSetWidth(row, kPanelWidth);
@@ -251,10 +252,10 @@ bool MainView::Redo() {
 
 void MainView::AddBand(double frequencyHz) {
   Checkpoint();
-  profile_.bands.push_back(
+  Bands().push_back(
       Band{Band::Type::Peaking, frequencyHz, 0.0, kDefaultQ, true});
   RebuildRows();
-  selected_ = profile_.bands.size() - 1;
+  selected_ = Bands().size() - 1;
   Changed(*selected_);
 }
 
@@ -262,20 +263,20 @@ void MainView::RemoveSelected() {
   if (!selected_)
     return;
   Checkpoint();
-  profile_.bands.erase(profile_.bands.begin() +
+  Bands().erase(Bands().begin() +
                        static_cast<std::ptrdiff_t>(*selected_));
   RebuildRows();
-  if (profile_.bands.empty())
+  if (Bands().empty())
     selected_.reset();
   else
-    selected_ = std::min(*selected_, profile_.bands.size() - 1);
+    selected_ = std::min(*selected_, Bands().size() - 1);
   hovered_.reset();
   Refresh();
 }
 
 void MainView::CycleType(size_t band) {
   Checkpoint();
-  Band &b = profile_.bands[band];
+  Band &b = Bands()[band];
   size_t next = 0;
   for (size_t i = 0; i < std::size(kBandTypes); ++i) {
     if (kBandTypes[i] == b.type)
@@ -299,21 +300,43 @@ bool MainView::TakeEdited() {
 }
 
 void MainView::Changed(size_t band) {
-  RoundBand(profile_.bands[band]);
+  RoundBand(Bands()[band]);
   Refresh();
 }
 
 void MainView::Refresh() {
-  if (selected_ && *selected_ >= profile_.bands.size())
+  if (selected_ && *selected_ >= Bands().size())
     selected_.reset();
-  if (hovered_ && *hovered_ >= profile_.bands.size())
+  if (hovered_ && *hovered_ >= Bands().size())
     hovered_.reset();
   if (profile_.preventClipping)
     profile_.preampDb = ClipSafePreampDb(profile_);
-  Profile shown = profile_;
-  shown.enabled = true;
-  config_ = ToApoConfig(shown);
+  UpdateCurve();
   edited_ = true;
+}
+
+void MainView::UpdateCurve() {
+  config_ = ResponseConfig(profile_, channel_);
+  reference_.reset();
+  if (!channel_.empty())
+    reference_ = ResponseConfig(profile_, "");
+}
+
+std::vector<Band> &MainView::Bands() {
+  if (channel_.empty())
+    return profile_.bands;
+  if (ChannelEq *eq = FindChannel(profile_, channel_))
+    return eq->bands;
+  profile_.channels.push_back(ChannelEq{channel_, {}});
+  return profile_.channels.back().bands;
+}
+
+const std::vector<Band> &MainView::Bands() const {
+  static const std::vector<Band> kEmpty;
+  if (channel_.empty())
+    return profile_.bands;
+  const ChannelEq *eq = FindChannel(profile_, channel_);
+  return eq ? eq->bands : kEmpty;
 }
 
 void MainView::BeginHotkeyCapture(std::wstring target) {
@@ -364,7 +387,6 @@ void MainView::SetEnabled(bool enabled) {
 void MainView::ReplaceEqualizer(Profile next) {
   Checkpoint();
   next.device = profile_.device;
-  next.channel = profile_.channel;
   profile_ = std::move(next);
   editor_.reset();
   drag_.reset();
@@ -406,11 +428,15 @@ void MainView::SetDevice(const std::string &device) {
 }
 
 void MainView::SetChannel(const std::string &channel) {
-  if (channel == profile_.channel)
+  if (channel == channel_)
     return;
-  Checkpoint();
-  profile_.channel = channel;
-  Refresh();
+  channel_ = channel;
+  editor_.reset();
+  drag_.reset();
+  selected_.reset();
+  hovered_.reset();
+  RebuildRows();
+  UpdateCurve();
 }
 
 void MainView::BeginNameEdit(bool rename) {
@@ -452,8 +478,8 @@ void MainView::Arrange(float width, float height) {
 std::optional<size_t> MainView::HitTest(float x, float y) const {
   CurvePlot plot = CurvePlot::For(AbsoluteRect(curve_));
   if (plot.Valid()) {
-    for (size_t i = profile_.bands.size(); i-- > 0;) {
-      const Band &band = profile_.bands[i];
+    for (size_t i = Bands().size(); i-- > 0;) {
+      const Band &band = Bands()[i];
       if (band.frequencyHz < kCurveMinHz || band.frequencyHz > kCurveMaxHz)
         continue;
       D2D1_POINT_2F c = MarkerCenter(plot, config_, band);
@@ -472,7 +498,7 @@ std::optional<size_t> MainView::HitTest(float x, float y) const {
 
 bool MainView::OnMouseMove(float x, float y) {
   if (drag_) {
-    Band &band = profile_.bands[drag_->band];
+    Band &band = Bands()[drag_->band];
     CurvePlot plot = CurvePlot::For(AbsoluteRect(curve_));
     band.frequencyHz = std::clamp(
         plot.HzAt(plot.X(drag_->startHz) + (x - drag_->startX)), kCurveMinHz,
@@ -516,7 +542,7 @@ bool MainView::OnMouseDown(float x, float y) {
 
   CurvePlot plot = CurvePlot::For(AbsoluteRect(curve_));
   if (plot.Valid() && Contains(AbsoluteRect(curve_), x, y)) {
-    const Band &band = profile_.bands[*hit];
+    const Band &band = Bands()[*hit];
     Checkpoint();
     drag_ = Drag{*hit, x, y, band.frequencyHz, band.gainDb};
   }
@@ -688,7 +714,7 @@ void MainView::DrawToolbar(ID2D1DeviceContext *ctx, Text &text) {
   }
 
   right = DrawMenuButton(ctx, text, Button::Channel, 0.0f, right, centerY,
-                         ChannelText(profile_.channel), palette_.label);
+                         ChannelText(channel_), palette_.label);
   right = DrawMenuButton(ctx, text, Button::Device, 0.0f,
                          right - theme::kSpaceSm, centerY,
                          DeviceText(profile_.device), palette_.label);
@@ -789,7 +815,7 @@ bool MainView::OnWheel(float x, float y, float notches) {
   if (!target)
     return false;
   Checkpoint();
-  Band &band = profile_.bands[*target];
+  Band &band = Bands()[*target];
   band.q = std::clamp(band.q * std::pow(kQStep, notches), kMinQ, kMaxQ);
   selected_ = target;
   Changed(*target);
@@ -814,7 +840,7 @@ bool MainView::OnKey(WPARAM key, bool shift, bool ctrl) {
     return had;
   }
 
-  size_t count = profile_.bands.size();
+  size_t count = Bands().size();
   if (count == 0)
     return false;
 
@@ -839,7 +865,7 @@ bool MainView::OnKey(WPARAM key, bool shift, bool ctrl) {
     return false;
 
   Profile before = profile_;
-  Band &band = profile_.bands[*selected_];
+  Band &band = Bands()[*selected_];
   double freqStep = shift ? kFineFreqStepOctaves : kFreqStepOctaves;
   double gainStep = shift ? kFineGainStepDb : kGainStepDb;
   switch (key) {
@@ -888,7 +914,9 @@ void MainView::Draw(ID2D1DeviceContext *ctx, Text &text) {
   if (!profile_.enabled)
     curvePalette.accent = palette_.secondaryLabel;
   DrawResponseCurve(ctx, text, brushes_, curvePalette, config_,
-                    AbsoluteRect(curve_), CurveState{selected_, hovered_});
+                    AbsoluteRect(curve_),
+                    CurveState{selected_, hovered_, &Bands(),
+                               reference_ ? &*reference_ : nullptr});
   DrawSeparator(ctx);
   DrawBandList(ctx, text);
   if (editor_)
@@ -903,9 +931,9 @@ void MainView::DrawChartHeader(ID2D1DeviceContext *ctx, Text &text) {
   std::wstring summary = message_;
   if (summary.empty()) {
     size_t on = 0;
-    for (const Band &band : profile_.bands)
+    for (const Band &band : Bands())
       on += band.enabled ? 1 : 0;
-    summary = std::format(L"{} of {} bands on", on, profile_.bands.size());
+    summary = std::format(L"{} of {} bands on", on, Bands().size());
 
   }
   text.Draw(ctx, summary, BottomHalf(header),
@@ -951,7 +979,11 @@ void MainView::DrawBandList(ID2D1DeviceContext *ctx, Text &text) {
     DrawButton(ctx, text, Button::Remove, remove, L"Remove", palette_.label,
                false);
   }
-  text.Draw(ctx, L"Double-click the chart to add a band", BottomHalf(title),
+  text.Draw(ctx,
+            channel_.empty()
+                ? L"Double-click the chart to add a band"
+                : ChannelText(channel_) + L" only, on top of all channels",
+            BottomHalf(title),
             secondary, theme::kCaption);
 
   D2D1_RECT_F head = AbsoluteRect(tableHeader_);
@@ -977,7 +1009,7 @@ void MainView::DrawBandList(ID2D1DeviceContext *ctx, Text &text) {
   }
 
   for (size_t i = 0; i < rows_.size(); ++i) {
-    const Band &band = profile_.bands[i];
+    const Band &band = Bands()[i];
     D2D1_RECT_F row = AbsoluteRect(rows_[i]);
     ID2D1SolidColorBrush *ink = band.enabled ? label : secondary;
 
@@ -1064,7 +1096,7 @@ void MainView::BeginEdit(size_t band, Field field) {
     editor_ = Editor{0, field, L""};
     return;
   }
-  const Band &b = profile_.bands[band];
+  const Band &b = Bands()[band];
   if (field == Field::Gain && !HasGain(b.type))
     field = Field::Q;
   double value = field == Field::Frequency ? b.frequencyHz
@@ -1114,7 +1146,7 @@ bool MainView::CommitEdit() {
     break;
   }
 
-  Band &band = profile_.bands[editor_->band];
+  Band &band = Bands()[editor_->band];
   switch (editor_->field) {
   case Field::Frequency: {
     auto hz = ParseFrequency(text);
@@ -1178,7 +1210,7 @@ bool MainView::OnEditorKey(WPARAM key, bool shift) {
     }
     size_t band = editor_->band;
     int field = static_cast<int>(editor_->field);
-    size_t count = profile_.bands.size();
+    size_t count = Bands().size();
     do {
       field += shift ? -1 : 1;
       if (field > 2) {
@@ -1189,7 +1221,7 @@ bool MainView::OnEditorKey(WPARAM key, bool shift) {
         band = (band + count - 1) % count;
       }
     } while (static_cast<Field>(field) == Field::Gain &&
-             !HasGain(profile_.bands[band].type));
+             !HasGain(Bands()[band].type));
     BeginEdit(band, static_cast<Field>(field));
     return true;
   }

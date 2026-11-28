@@ -11,17 +11,29 @@
 
 namespace apo {
 
+struct ChannelEq {
+  std::string channel;
+  std::vector<Band> bands;
+
+  bool operator==(const ChannelEq &) const = default;
+};
+
 struct Profile {
   std::string device;
-  std::string channel;
   std::string preset;
   double preampDb = 0.0;
   bool preventClipping = false;
   bool enabled = true;
   std::vector<Band> bands;
+  std::vector<ChannelEq> channels;
 
   bool operator==(const Profile &) const = default;
 };
+
+ChannelEq *FindChannel(Profile &profile, const std::string &channel);
+const ChannelEq *FindChannel(const Profile &profile,
+                             const std::string &channel);
+ApoConfig ResponseConfig(const Profile &profile, const std::string &channel);
 
 std::optional<Profile> ParseProfile(std::string_view yaml);
 std::string SerializeProfile(const Profile &profile);

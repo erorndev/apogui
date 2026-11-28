@@ -29,6 +29,8 @@ struct CurvePlot {
 struct CurveState {
   std::optional<size_t> selected;
   std::optional<size_t> hovered;
+  const std::vector<Band> *markers = nullptr;
+  const ApoConfig *reference = nullptr;
 };
 
 D2D1_POINT_2F MarkerCenter(const CurvePlot &plot, const ApoConfig &config,
