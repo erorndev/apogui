@@ -3,6 +3,7 @@
 #include "core/ConfigFile.h"
 #include "core/PeaceImport.h"
 #include "core/Presets.h"
+#include "core/Settings.h"
 #include "ui/Channels.h"
 #include "core/FirstRun.h"
 #include "core/Profile.h"
@@ -15,6 +16,7 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <shobjidl.h>
 #include <windowsx.h>
 #include <wrl/client.h>
@@ -30,6 +32,7 @@
 namespace {
 
 std::filesystem::path g_profileArg;
+bool g_startHidden = false;
 
 std::wstring Widen(const std::string &s) {
   int size = MultiByteToWideChar(CP_ACP, 0, s.data(),
@@ -281,8 +284,10 @@ enum PresetCommand : UINT {
   kImport,
   kExport,
   kImportPeace,
+  kPresetHotkey,
   kFirstPreset = 1000,
 };
+
 
 void ImportPeacePresets(HWND hwnd) {
   std::filesystem::path dir = g_profilePath.parent_path();
@@ -351,6 +356,135 @@ void ExportFile(HWND hwnd) {
     ShowError(hwnd, L"Couldn't write " + path->wstring());
 }
 
+apo::Settings g_settings;
+std::optional<std::string> g_captureTarget;
+constexpr int kPowerHotkeyId = 1;
+constexpr int kFirstPresetHotkeyId = 100;
+int g_registeredPresetHotkeys = 0;
+constexpr wchar_t kRunKey[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr wchar_t kRunValue[] = L"ApoGUI";
+
+std::filesystem::path SettingsPath() {
+  PWSTR folder = nullptr;
+  std::filesystem::path path;
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr,
+                                     &folder)))
+    path = std::filesystem::path(folder) / L"ApoGUI" / L"settings.yaml";
+  CoTaskMemFree(folder);
+  return path;
+}
+
+std::string ToUtf8(const std::wstring &s) {
+  int size = WideCharToMultiByte(CP_UTF8, 0, s.data(),
+                                 static_cast<int>(s.size()), nullptr, 0,
+                                 nullptr, nullptr);
+  std::string out(size, '\0');
+  WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()),
+                      out.data(), size, nullptr, nullptr);
+  return out;
+}
+
+std::wstring FromUtf8(const std::string &s) {
+  int size = MultiByteToWideChar(CP_UTF8, 0, s.data(),
+                                 static_cast<int>(s.size()), nullptr, 0);
+  std::wstring out(size, L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()),
+                      out.data(), size);
+  return out;
+}
+
+std::wstring KeyName(UINT vk) {
+  UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+  switch (vk) {
+  case VK_LEFT:
+  case VK_UP:
+  case VK_RIGHT:
+  case VK_DOWN:
+  case VK_PRIOR:
+  case VK_NEXT:
+  case VK_END:
+  case VK_HOME:
+  case VK_INSERT:
+  case VK_DELETE:
+  case VK_DIVIDE:
+  case VK_NUMLOCK:
+    scan |= 0x100;
+    break;
+  default:
+    break;
+  }
+  wchar_t name[64] = {};
+  if (GetKeyNameTextW(static_cast<LONG>(scan << 16), name, 64) > 0)
+    return name;
+  return std::format(L"Key {}", vk);
+}
+
+std::wstring HotkeyText(const apo::Hotkey &hotkey) {
+  std::wstring text;
+  if (hotkey.modifiers & MOD_CONTROL)
+    text += L"Ctrl+";
+  if (hotkey.modifiers & MOD_ALT)
+    text += L"Alt+";
+  if (hotkey.modifiers & MOD_SHIFT)
+    text += L"Shift+";
+  if (hotkey.modifiers & MOD_WIN)
+    text += L"Win+";
+  return text + KeyName(hotkey.key);
+}
+
+std::vector<std::wstring> RegisterHotkeys(HWND hwnd) {
+  UnregisterHotKey(hwnd, kPowerHotkeyId);
+  for (int i = 0; i < g_registeredPresetHotkeys; ++i)
+    UnregisterHotKey(hwnd, kFirstPresetHotkeyId + i);
+  g_registeredPresetHotkeys = 0;
+
+  std::vector<std::wstring> failed;
+  auto add = [&](int id, const apo::Hotkey &hotkey) {
+    if (!RegisterHotKey(hwnd, id, hotkey.modifiers | MOD_NOREPEAT, hotkey.key))
+      failed.push_back(HotkeyText(hotkey));
+  };
+  if (g_settings.power)
+    add(kPowerHotkeyId, *g_settings.power);
+  for (const apo::Hotkey &hotkey : g_settings.presets)
+    add(kFirstPresetHotkeyId + g_registeredPresetHotkeys++, hotkey);
+  return failed;
+}
+
+void SaveSettingsAndHotkeys(HWND hwnd) {
+  apo::SaveSettings(SettingsPath(), g_settings);
+  std::vector<std::wstring> failed = RegisterHotkeys(hwnd);
+  if (failed.empty())
+    return;
+  std::wstring message = L"These shortcuts are already used by another app:\n";
+  for (const std::wstring &f : failed)
+    message += L"\n" + f;
+  ShowError(hwnd, message);
+}
+
+bool StartsWithWindows() {
+  return RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ,
+                      nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+}
+
+void SetStartWithWindows(bool start) {
+  HKEY key;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &key) !=
+      ERROR_SUCCESS)
+    return;
+  if (start) {
+    wchar_t exe[MAX_PATH];
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring command = L"\"" + std::wstring(exe) + L"\" --tray";
+    RegSetValueExW(key, kRunValue, 0, REG_SZ,
+                   reinterpret_cast<const BYTE *>(command.c_str()),
+                   static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
+  } else {
+    RegDeleteValueW(key, kRunValue);
+  }
+  RegCloseKey(key);
+}
+
 void ApplyPreset(HWND hwnd, const std::wstring &name) {
   if (auto preset = apo::LoadPreset(PresetFolder(), name))
     g_view->LoadPreset(*preset, name);
@@ -415,6 +549,42 @@ void ShowTrayMenu(HWND hwnd) {
   AfterInput(hwnd, true);
 }
 
+enum MoreCommand : UINT {
+  kMoreStartup = 1,
+  kMorePowerHotkey,
+  kMoreExit,
+};
+
+void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
+  HMENU menu = CreatePopupMenu();
+  AppendMenuW(menu, MF_STRING | (StartsWithWindows() ? MF_CHECKED : 0),
+              kMoreStartup, L"Start with Windows");
+  std::wstring power = L"Shortcut for on/off...";
+  if (g_settings.power)
+    power += L"\t" + HotkeyText(*g_settings.power);
+  AppendMenuW(menu, MF_STRING, kMorePowerHotkey, power.c_str());
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kMoreExit, L"Exit ApoGUI");
+
+  D2D1_RECT_F left = anchor;
+  UINT id = ShowMenu(hwnd, menu, left);
+  switch (id) {
+  case kMoreStartup:
+    SetStartWithWindows(!StartsWithWindows());
+    break;
+  case kMorePowerHotkey:
+    g_captureTarget = std::string();
+    g_view->BeginHotkeyCapture(L"turning the equalizer on or off");
+    break;
+  case kMoreExit:
+    g_quitting = true;
+    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    break;
+  default:
+    break;
+  }
+}
+
 void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   bool storage = !g_profilePath.empty();
   std::vector<std::wstring> names =
@@ -424,12 +594,19 @@ void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   bool hasCurrent = storage && !current.empty();
 
   HMENU menu = CreatePopupMenu();
-  for (size_t i = 0; i < names.size(); ++i)
+  for (size_t i = 0; i < names.size(); ++i) {
+    std::wstring label = names[i];
+    if (const apo::Hotkey *hotkey =
+            apo::FindPresetHotkey(g_settings, ToUtf8(names[i])))
+      label += L"\t" + HotkeyText(*hotkey);
     AppendMenuW(menu, MF_STRING | (names[i] == current ? MF_CHECKED : 0),
-                kFirstPreset + i, names[i].c_str());
+                kFirstPreset + i, label.c_str());
+  }
   if (names.empty())
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"No saved presets");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING | (hasCurrent ? 0 : MF_GRAYED), kPresetHotkey,
+              L"Set shortcut...");
   AppendMenuW(menu, MF_STRING | (hasCurrent ? 0 : MF_GRAYED), kSave, L"Save");
   AppendMenuW(menu, MF_STRING | (storage ? 0 : MF_GRAYED), kSaveAs,
               L"Save as new preset...");
@@ -465,9 +642,11 @@ void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
     if (MessageBoxW(hwnd, prompt.c_str(), L"ApoGUI",
                     MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
       break;
-    if (apo::DeletePreset(PresetFolder(), current))
+    if (apo::DeletePreset(PresetFolder(), current)) {
       g_view->SetPresetName(L"");
-    else
+      apo::SetPresetHotkey(g_settings, ToUtf8(current), std::nullopt);
+      SaveSettingsAndHotkeys(hwnd);
+    } else
       ShowError(hwnd, L"Couldn't delete the preset.");
     RefreshPresets();
     break;
@@ -480,6 +659,10 @@ void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
     break;
   case kImportPeace:
     ImportPeacePresets(hwnd);
+    break;
+  case kPresetHotkey:
+    g_captureTarget = ToUtf8(current);
+    g_view->BeginHotkeyCapture(current);
     break;
   default:
     break;
@@ -557,10 +740,31 @@ void HandleAction(HWND hwnd, const apo::ViewAction &action) {
       ShowError(hwnd, L"Couldn't save the preset.");
     RefreshPresets();
     break;
-  case Kind::Rename:
-    if (apo::RenamePreset(PresetFolder(), g_view->PresetName(), action.name))
-      g_view->SetPresetName(action.name);
+  case Kind::MoreMenu:
+    ShowMoreMenu(hwnd, action.anchor);
+    break;
+  case Kind::HotkeySet:
+  case Kind::HotkeyClear: {
+    if (!g_captureTarget)
+      break;
+    std::optional<apo::Hotkey> hotkey;
+    if (action.kind == Kind::HotkeySet)
+      hotkey = apo::Hotkey{action.modifiers, action.key, {}};
+    if (g_captureTarget->empty())
+      g_settings.power = hotkey;
     else
+      apo::SetPresetHotkey(g_settings, *g_captureTarget, hotkey);
+    g_captureTarget.reset();
+    SaveSettingsAndHotkeys(hwnd);
+    break;
+  }
+  case Kind::Rename:
+    if (apo::RenamePreset(PresetFolder(), g_view->PresetName(), action.name)) {
+      apo::RenamePresetHotkey(g_settings, ToUtf8(g_view->PresetName()),
+                              ToUtf8(action.name));
+      SaveSettingsAndHotkeys(hwnd);
+      g_view->SetPresetName(action.name);
+    } else
       ShowError(hwnd, L"Couldn't rename the preset.");
     RefreshPresets();
     break;
@@ -593,6 +797,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     ApplyAppearance(hwnd);
     g_taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     AddTray(hwnd);
+    g_settings = apo::LoadSettings(SettingsPath());
+    RegisterHotkeys(hwnd);
     SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                  SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
     return 0;
@@ -699,8 +905,36 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   }
   case WM_KEYDOWN:
+  case WM_SYSKEYDOWN:
+    if (g_view->CapturingHotkey()) {
+      uint32_t mods = 0;
+      if (GetKeyState(VK_CONTROL) < 0)
+        mods |= MOD_CONTROL;
+      if (GetKeyState(VK_MENU) < 0)
+        mods |= MOD_ALT;
+      if (GetKeyState(VK_SHIFT) < 0)
+        mods |= MOD_SHIFT;
+      if (GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0)
+        mods |= MOD_WIN;
+      AfterInput(hwnd, g_view->OnHotkeyKey(static_cast<UINT>(wp), mods));
+      if (!g_view->CapturingHotkey() && !g_captureTarget)
+        InvalidateRect(hwnd, nullptr, FALSE);
+      return 0;
+    }
+    if (msg == WM_SYSKEYDOWN)
+      break;
     AfterInput(hwnd, g_view->OnKey(wp, GetKeyState(VK_SHIFT) < 0,
                                    GetKeyState(VK_CONTROL) < 0));
+    return 0;
+  case WM_HOTKEY:
+    if (wp == kPowerHotkeyId) {
+      g_view->SetEnabled(!g_view->GetProfile().enabled);
+    } else if (wp >= kFirstPresetHotkeyId &&
+               wp - kFirstPresetHotkeyId < g_settings.presets.size()) {
+      ApplyPreset(hwnd, FromUtf8(g_settings.presets[wp - kFirstPresetHotkeyId]
+                                     .preset));
+    }
+    AfterInput(hwnd, true);
     return 0;
   case WM_CHAR:
     AfterInput(hwnd, g_view->OnChar(static_cast<wchar_t>(wp)));
@@ -775,8 +1009,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
   int argc = 0;
   LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   if (argv) {
-    if (argc > 1)
-      g_profileArg = argv[1];
+    for (int i = 1; i < argc; ++i) {
+      if (wcscmp(argv[i], L"--tray") == 0)
+        g_startHidden = true;
+      else
+        g_profileArg = argv[i];
+    }
     LocalFree(argv);
   }
 
@@ -806,7 +1044,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
       nullptr, inst, nullptr);
   if (!hwnd)
     return 1;
-  ShowWindow(hwnd, show);
+  if (!g_startHidden)
+    ShowWindow(hwnd, show);
 
   MSG msg;
   while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

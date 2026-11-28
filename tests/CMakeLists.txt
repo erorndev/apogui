@@ -6,6 +6,7 @@ add_executable(apo_core_tests
   FirstRunTests.cpp
   PeaceImportTests.cpp
   PresetsTests.cpp
+  SettingsTests.cpp
   ProfileTests.cpp
   ValueParseTests.cpp
 )

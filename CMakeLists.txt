@@ -42,6 +42,8 @@ add_library(apo_core
   src/core/Presets.cpp
   src/core/Presets.h
   src/core/Profile.h
+  src/core/Settings.cpp
+  src/core/Settings.h
   src/core/TextFile.cpp
   src/core/TextFile.h
   src/core/ValueParse.cpp

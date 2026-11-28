@@ -47,6 +47,7 @@ constexpr double kMinPreampDb = -30.0;
 constexpr double kMaxPreampDb = 20.0;
 constexpr wchar_t kChevronGlyph[] = L"";
 constexpr wchar_t kCheckGlyph[] = L"";
+constexpr wchar_t kMoreGlyph[] = L"";
 constexpr double kGainStepDb = 0.5;
 constexpr double kFineGainStepDb = 0.1;
 
@@ -315,6 +316,44 @@ void MainView::Refresh() {
   edited_ = true;
 }
 
+void MainView::BeginHotkeyCapture(std::wstring target) {
+  editor_.reset();
+  capture_ = std::move(target);
+}
+
+bool MainView::OnHotkeyKey(UINT key, uint32_t modifiers) {
+  if (!capture_)
+    return false;
+  switch (key) {
+  case VK_SHIFT:
+  case VK_CONTROL:
+  case VK_MENU:
+  case VK_LWIN:
+  case VK_RWIN:
+    return false;
+  case VK_ESCAPE:
+    capture_.reset();
+    return true;
+  case VK_BACK:
+  case VK_DELETE:
+    if (modifiers == 0) {
+      action_ = ViewAction{ViewAction::Kind::HotkeyClear};
+      capture_.reset();
+      return true;
+    }
+    break;
+  default:
+    break;
+  }
+  bool function = key >= VK_F1 && key <= VK_F24;
+  if (modifiers == 0 && !function)
+    return true;
+  action_ = ViewAction{ViewAction::Kind::HotkeySet, {}, {}, modifiers,
+                       static_cast<uint32_t>(key)};
+  capture_.reset();
+  return true;
+}
+
 void MainView::SetEnabled(bool enabled) {
   if (profile_.enabled == enabled)
     return;
@@ -524,6 +563,9 @@ bool MainView::PressButton(Button button) {
   case Button::Power:
     SetEnabled(!profile_.enabled);
     break;
+  case Button::More:
+    action_ = ViewAction{ViewAction::Kind::MoreMenu, anchor};
+    break;
   case Button::FixConfig:
     action_ = ViewAction{ViewAction::Kind::FixConfig, anchor};
     break;
@@ -625,6 +667,26 @@ void MainView::DrawToolbar(ID2D1DeviceContext *ctx, Text &text) {
             brushes_.Get(ctx, palette_.label), theme::kCaption);
 
   float right = bar.right + kButtonPadding;
+  D2D1_RECT_F more =
+      D2D1::RectF(right - kButtonHeight - 4.0f, centerY - kButtonHeight * 0.5f,
+                  right, centerY + kButtonHeight * 0.5f);
+  buttons_.emplace_back(Button::More, more);
+  if (hoveredButton_ == Button::More)
+    ctx->FillRoundedRectangle(D2D1::RoundedRect(more, 4.0f, 4.0f),
+                              brushes_.Get(ctx, {palette_.label.rgb, 0.08f}));
+  text.Draw(ctx, kMoreGlyph, more, brushes_.Get(ctx, palette_.label),
+            theme::kGlyph);
+  right = more.left - theme::kSpaceSm;
+
+  if (capture_) {
+    std::wstring prompt = L"Press a shortcut for " + *capture_ +
+                          L". Backspace clears, Esc cancels.";
+    text.Draw(ctx, prompt,
+              D2D1::RectF(power.right + theme::kSpaceLg, power.top,
+                          right - theme::kSpaceLg, power.bottom),
+              brushes_.Get(ctx, palette_.accent), theme::kCaption);
+  }
+
   right = DrawMenuButton(ctx, text, Button::Channel, 0.0f, right, centerY,
                          ChannelText(profile_.channel), palette_.label);
   right = DrawMenuButton(ctx, text, Button::Device, 0.0f,

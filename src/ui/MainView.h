@@ -9,6 +9,7 @@
 
 #include <windows.h>
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <utility>
@@ -23,11 +24,16 @@ struct ViewAction {
     ChannelMenu,
     SaveAs,
     Rename,
-    FixConfig
+    FixConfig,
+    MoreMenu,
+    HotkeySet,
+    HotkeyClear
   };
   Kind kind;
   D2D1_RECT_F anchor{};
   std::wstring name;
+  uint32_t modifiers = 0;
+  uint32_t key = 0;
 };
 
 class MainView {
@@ -57,6 +63,9 @@ public:
   void BeginNameEdit(bool rename);
   bool SetConfigWarning(bool warning);
   void SetEnabled(bool enabled);
+  void BeginHotkeyCapture(std::wstring target);
+  bool CapturingHotkey() const { return capture_.has_value(); }
+  bool OnHotkeyKey(UINT key, uint32_t modifiers);
 
   std::optional<ViewAction> TakeAction();
   bool Dragging() const { return drag_.has_value(); }
@@ -93,7 +102,8 @@ private:
     Preamp,
     Clipping,
     FixConfig,
-    Power
+    Power,
+    More
   };
 
   std::optional<size_t> HitTest(float x, float y) const;
@@ -136,6 +146,7 @@ private:
   bool stacked_ = false;
   bool edited_ = false;
   bool configWarning_ = false;
+  std::optional<std::wstring> capture_;
   std::optional<size_t> selected_;
   std::optional<size_t> hovered_;
   std::optional<Drag> drag_;
