@@ -24,6 +24,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <uxtheme.h>
 #include <windowsx.h>
 #include <wrl/client.h>
 
@@ -37,6 +38,10 @@
 #include <format>
 #include <memory>
 #include <string>
+
+#pragma comment(linker, "\"/manifestdependency:type='win32' \
+name='Microsoft.Windows.Common-Controls' version='6.0.0.0' \
+processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
 namespace {
 
@@ -338,6 +343,10 @@ struct HeadphonePicker {
   bool isOnline = false;
   std::vector<std::wstring> labels;
   HWND owner = nullptr;
+  HBRUSH background = nullptr, field = nullptr;
+  HFONT font = nullptr, smallFont = nullptr, iconFont = nullptr;
+  size_t targetIndex = 0;
+  float scale = 1.0f;
   bool done = false;
 };
 
@@ -368,8 +377,8 @@ void FillPickerList(HeadphonePicker &p) {
 }
 
 void LoadPickerTarget(HeadphonePicker &p) {
-  LRESULT index = SendMessageW(p.target, CB_GETCURSEL, 0, 0);
-  if (index < 0 || static_cast<size_t>(index) > p.files.size())
+  size_t index = p.targetIndex;
+  if (index > p.files.size())
     return;
   HCURSOR old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
   p.labels.clear();
@@ -378,15 +387,14 @@ void LoadPickerTarget(HeadphonePicker &p) {
     if (p.online.empty())
       p.online = LoadOnlineIndex();
     for (const apo::OnlineHeadphone &h : p.online)
-      p.labels.push_back(FromUtf8(h.name) + L"  (" + FromUtf8(h.source) +
-                         (h.rig.empty() ? L"" : L" on " + FromUtf8(h.rig)) +
-                         L")");
+      p.labels.push_back(FromUtf8(h.name) + L"\t" + FromUtf8(h.source) +
+                         (h.rig.empty() ? L"" : L" on " + FromUtf8(h.rig)));
   } else {
     p.eqs = apo::LoadAutoEq(p.files[index - 1]);
     std::ranges::sort(p.eqs, {}, &apo::HeadphoneEq::name);
     for (const apo::HeadphoneEq &eq : p.eqs)
-      p.labels.push_back(Widen(eq.name) + L"  (" + Widen(eq.source) + L", " +
-                         Widen(eq.category) + L")");
+      p.labels.push_back(Widen(eq.name) + L"\t" + Widen(eq.source) + L", " +
+                         Widen(eq.category));
   }
   SetCursor(old);
   if (p.isOnline && p.online.empty())
@@ -432,16 +440,207 @@ void ApplyPickerSelection(HeadphonePicker &p) {
   p.done = true;
 }
 
+COLORREF ToColorRef(uint32_t rgb) {
+  return RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+}
+
+COLORREF Blend(apo::Color over, apo::Color under) {
+  auto mix = [&](int shift) {
+    float a = ((over.rgb >> shift) & 0xFF), b = ((under.rgb >> shift) & 0xFF);
+    return static_cast<BYTE>(a * over.alpha + b * (1.0f - over.alpha));
+  };
+  return RGB(mix(16), mix(8), mix(0));
+}
+
+void DrawPickerRow(const HeadphonePicker &p, const DRAWITEMSTRUCT &item) {
+  HDC dc = item.hDC;
+  RECT r = item.rcItem;
+  bool selected = item.itemState & ODS_SELECTED;
+  apo::Color selection = g_palette.accent;
+  selection.alpha = 0.22f;
+  HBRUSH fill = selected ? CreateSolidBrush(Blend(selection, g_palette.background))
+                         : nullptr;
+  FillRect(dc, &r, fill ? fill : p.background);
+  if (fill)
+    DeleteObject(fill);
+  if (item.itemID == static_cast<UINT>(-1) || item.itemData >= p.labels.size())
+    return;
+  const std::wstring &label = p.labels[item.itemData];
+  size_t tab = label.find(L'\t');
+  std::wstring name = label.substr(0, tab);
+  std::wstring detail =
+      tab == std::wstring::npos ? std::wstring() : label.substr(tab + 1);
+  SetBkMode(dc, TRANSPARENT);
+  int pad = static_cast<int>(12 * p.scale);
+  RECT text{r.left + pad, r.top, r.right - pad, r.bottom};
+  SelectObject(dc, p.smallFont);
+  SetTextColor(dc, ToColorRef(g_palette.secondaryLabel.rgb));
+  SIZE detailSize{};
+  GetTextExtentPoint32W(dc, detail.c_str(), static_cast<int>(detail.size()),
+                        &detailSize);
+  DrawTextW(dc, detail.c_str(), -1, &text,
+            DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+  text.right -= detailSize.cx + pad;
+  SelectObject(dc, p.font);
+  SetTextColor(dc, ToColorRef(g_palette.label.rgb));
+  DrawTextW(dc, name.c_str(), -1, &text,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+}
+
+std::wstring PickerTargetText(const HeadphonePicker &p) {
+  if (p.targetIndex == 0)
+    return L"Latest from AutoEQ (online)";
+  return Widen(apo::AutoEqTargetName(p.files[p.targetIndex - 1])) +
+         L" (saved)";
+}
+
+void DrawPickerButton(const HeadphonePicker &p, const DRAWITEMSTRUCT &item) {
+  HDC dc = item.hDC;
+  RECT r = item.rcItem;
+  FillRect(dc, &r, p.background);
+  bool primary = item.CtlID == IDOK;
+  bool pressed = item.itemState & ODS_SELECTED;
+  apo::Color fill = primary ? g_palette.accent : g_palette.label;
+  if (!primary)
+    fill.alpha = pressed ? 0.12f : 0.07f;
+  else if (pressed)
+    fill.alpha = 0.85f;
+  HBRUSH brush = CreateSolidBrush(Blend(fill, g_palette.background));
+  HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
+  HGDIOBJ oldBrush = SelectObject(dc, brush);
+  int radius = static_cast<int>(8 * p.scale);
+  RoundRect(dc, r.left, r.top, r.right + 1, r.bottom + 1, radius, radius);
+  SelectObject(dc, oldPen);
+  SelectObject(dc, oldBrush);
+  DeleteObject(brush);
+
+  SetBkMode(dc, TRANSPARENT);
+  SelectObject(dc, p.font);
+  SetTextColor(dc, ToColorRef(primary ? g_palette.onAccent.rgb
+                                      : g_palette.label.rgb));
+  int pad = static_cast<int>(10 * p.scale);
+  if (item.CtlID == static_cast<UINT>(kPickerTarget)) {
+    RECT text{r.left + pad, r.top, r.right - pad * 3, r.bottom};
+    std::wstring label = PickerTargetText(p);
+    DrawTextW(dc, label.c_str(), -1, &text,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    SelectObject(dc, p.iconFont);
+    SetTextColor(dc, ToColorRef(g_palette.secondaryLabel.rgb));
+    RECT chevron{r.right - pad * 3, r.top, r.right - pad, r.bottom};
+    DrawTextW(dc, L"\xE70D", -1, &chevron,
+              DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+  } else {
+    wchar_t label[32]{};
+    GetWindowTextW(item.hwndItem, label, 32);
+    DrawTextW(dc, label, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+  }
+  if (item.itemState & ODS_FOCUS) {
+    HBRUSH ring = CreateSolidBrush(ToColorRef(g_palette.accent.rgb));
+    FrameRect(dc, &r, ring);
+    DeleteObject(ring);
+  }
+}
+
+void ShowPickerTargetMenu(HeadphonePicker &p) {
+  HMENU menu = CreatePopupMenu();
+  for (size_t i = 0; i <= p.files.size(); ++i) {
+    size_t saved = p.targetIndex;
+    p.targetIndex = i;
+    std::wstring label = PickerTargetText(p);
+    p.targetIndex = saved;
+    AppendMenuW(menu, MF_STRING | (i == p.targetIndex ? MF_CHECKED : 0),
+                static_cast<UINT_PTR>(i + 1), label.c_str());
+  }
+  RECT r;
+  GetWindowRect(p.target, &r);
+  UINT id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
+                           r.left, r.bottom, 0, p.window, nullptr);
+  DestroyMenu(menu);
+  if (id == 0 || id - 1 == p.targetIndex)
+    return;
+  p.targetIndex = id - 1;
+  InvalidateRect(p.target, nullptr, FALSE);
+  LoadPickerTarget(p);
+}
+
 LRESULT CALLBACK PickerProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   HeadphonePicker *p = g_picker;
   switch (msg) {
+  case WM_ERASEBKGND:
+    if (!p)
+      break;
+    {
+      RECT r;
+      GetClientRect(hwnd, &r);
+      FillRect(reinterpret_cast<HDC>(wp), &r, p->background);
+    }
+    return 1;
+  case WM_CTLCOLORSTATIC:
+  case WM_CTLCOLOREDIT:
+  case WM_CTLCOLORLISTBOX:
+  case WM_CTLCOLORBTN: {
+    if (!p)
+      break;
+    HDC dc = reinterpret_cast<HDC>(wp);
+    bool isField = msg == WM_CTLCOLOREDIT ||
+                   (msg == WM_CTLCOLORLISTBOX &&
+                    reinterpret_cast<HWND>(lp) != p->list);
+    SetTextColor(dc, ToColorRef(msg == WM_CTLCOLORSTATIC
+                                    ? g_palette.secondaryLabel.rgb
+                                    : g_palette.label.rgb));
+    apo::Color fieldColor = g_palette.label;
+    fieldColor.alpha = 0.07f;
+    SetBkColor(dc, isField ? Blend(fieldColor, g_palette.background)
+                           : ToColorRef(g_palette.background.rgb));
+    return reinterpret_cast<LRESULT>(isField ? p->field : p->background);
+  }
+  case WM_MEASUREITEM: {
+    auto *item = reinterpret_cast<MEASUREITEMSTRUCT *>(lp);
+    item->itemHeight = static_cast<UINT>(32 * (p ? p->scale : 1.0f));
+    return TRUE;
+  }
+  case WM_DRAWITEM:
+    if (p && wp == kPickerList) {
+      DrawPickerRow(*p, *reinterpret_cast<DRAWITEMSTRUCT *>(lp));
+      return TRUE;
+    }
+    if (p) {
+      DrawPickerButton(*p, *reinterpret_cast<DRAWITEMSTRUCT *>(lp));
+      return TRUE;
+    }
+    break;
+  case WM_PAINT: {
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(hwnd, &ps);
+    if (p) {
+      RECT client;
+      GetClientRect(hwnd, &client);
+      apo::Color line = g_palette.separator;
+      HBRUSH brush = CreateSolidBrush(Blend(line, g_palette.background));
+      int y = client.bottom - static_cast<int>(60 * p->scale);
+      RECT sep{0, y, client.right, y + 1};
+      FillRect(dc, &sep, brush);
+      DeleteObject(brush);
+      int s4 = static_cast<int>(4 * p->scale);
+      RECT box{static_cast<int>(16 * p->scale), static_cast<int>(16 * p->scale),
+               static_cast<int>(444 * p->scale),
+               static_cast<int>(48 * p->scale)};
+      HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
+      HGDIOBJ oldBrush = SelectObject(dc, p->field);
+      RoundRect(dc, box.left, box.top, box.right, box.bottom, s4 * 2, s4 * 2);
+      SelectObject(dc, oldPen);
+      SelectObject(dc, oldBrush);
+    }
+    EndPaint(hwnd, &ps);
+    return 0;
+  }
   case WM_COMMAND:
     if (!p)
       break;
     if (LOWORD(wp) == kPickerSearch && HIWORD(wp) == EN_CHANGE)
       FillPickerList(*p);
-    else if (LOWORD(wp) == kPickerTarget && HIWORD(wp) == CBN_SELCHANGE)
-      LoadPickerTarget(*p);
+    else if (LOWORD(wp) == kPickerTarget)
+      ShowPickerTargetMenu(*p);
     else if ((LOWORD(wp) == kPickerList && HIWORD(wp) == LBN_DBLCLK) ||
              LOWORD(wp) == IDOK)
       ApplyPickerSelection(*p);
@@ -466,7 +665,6 @@ void ShowHeadphonePicker(HWND owner) {
   wc.lpfnWndProc = PickerProc;
   wc.hInstance = instance;
   wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-  wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
   wc.lpszClassName = L"ApoGUI.Headphones";
   RegisterClassW(&wc);
 
@@ -486,41 +684,51 @@ void ShowHeadphonePicker(HWND owner) {
       nullptr, instance, nullptr);
   if (!p.window)
     return;
+  apo::ApplyWindowAppearance(p.window, g_palette);
+  p.scale = scale;
+  g_picker = &p;
+  apo::Color fieldColor = g_palette.label;
+  fieldColor.alpha = 0.07f;
+  p.background = CreateSolidBrush(ToColorRef(g_palette.background.rgb));
+  p.field = CreateSolidBrush(Blend(fieldColor, g_palette.background));
 
-  NONCLIENTMETRICSW metrics{sizeof(metrics)};
-  SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics),
-                             &metrics, 0, GetDpiForWindow(owner));
-  HFONT font = CreateFontIndirectW(&metrics.lfMessageFont);
+  LOGFONTW logFont{};
+  logFont.lfHeight = -px(14);
+  logFont.lfQuality = CLEARTYPE_QUALITY;
+  wcscpy_s(logFont.lfFaceName, L"Segoe UI Variable Text");
+  p.font = CreateFontIndirectW(&logFont);
+  logFont.lfHeight = -px(12);
+  p.smallFont = CreateFontIndirectW(&logFont);
+  wcscpy_s(logFont.lfFaceName, L"Segoe Fluent Icons");
+  p.iconFont = CreateFontIndirectW(&logFont);
+  HFONT font = p.font;
+  const wchar_t *theme =
+      g_palette.dark ? L"DarkMode_Explorer" : L"Explorer";
   auto control = [&](const wchar_t *cls, const wchar_t *text, DWORD style,
-                     int id, int x, int y, int w, int h, DWORD ex = 0) {
+                     int id, int x, int y, int w, int h) {
     HWND child = CreateWindowExW(
-        ex, cls, text, WS_CHILD | WS_VISIBLE | style, px(x), px(y), px(w),
+        0, cls, text, WS_CHILD | WS_VISIBLE | style, px(x), px(y), px(w),
         px(h), p.window,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance, nullptr);
     SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+    SetWindowTheme(child, theme, nullptr);
     return child;
   };
-  control(L"STATIC", L"Tuning target", 0, -1, 16, 18, 100, 20);
-  p.target = control(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL,
-                     kPickerTarget, 120, 14, 324, 200);
-  control(L"STATIC", L"Search", 0, -1, 16, 52, 100, 20);
   p.search = control(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, kPickerSearch,
-                     120, 48, 324, 26, WS_EX_CLIENTEDGE);
+                     26, 22, 408, 20);
+  SetWindowTheme(p.search, nullptr, nullptr);
+  SendMessageW(p.search, EM_SETCUEBANNER, TRUE,
+               reinterpret_cast<LPARAM>(L"Search headphones"));
+  p.target = control(L"BUTTON", L"", BS_OWNERDRAW | WS_TABSTOP, kPickerTarget,
+                     16, 56, 428, 32);
   p.list = control(L"LISTBOX", L"",
-                   LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP,
-                   kPickerList, 16, 86, 428, 334, WS_EX_CLIENTEDGE);
-  control(L"BUTTON", L"Apply", BS_DEFPUSHBUTTON | WS_TABSTOP, IDOK, 256, 436,
-          90, 30);
-  control(L"BUTTON", L"Cancel", WS_TABSTOP, IDCANCEL, 354, 436, 90, 30);
-
-  SendMessageW(p.target, CB_ADDSTRING, 0,
-               reinterpret_cast<LPARAM>(L"Latest from AutoEQ (online)"));
-  for (const auto &file : p.files)
-    SendMessageW(p.target, CB_ADDSTRING, 0,
-                 reinterpret_cast<LPARAM>(
-                     (Widen(apo::AutoEqTargetName(file)) + L" (saved)")
-                         .c_str()));
-  SendMessageW(p.target, CB_SETCURSEL, 0, 0);
+                   LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED |
+                       WS_VSCROLL | WS_TABSTOP,
+                   kPickerList, 16, 96, 428, 316);
+  control(L"BUTTON", L"Cancel", BS_OWNERDRAW | WS_TABSTOP, IDCANCEL, 248, 436,
+          96, 32);
+  control(L"BUTTON", L"Apply", BS_OWNERDRAW | WS_TABSTOP, IDOK, 352, 436, 92,
+          32);
 
   g_picker = &p;
   EnableWindow(owner, FALSE);
@@ -545,7 +753,11 @@ void ShowHeadphonePicker(HWND owner) {
   g_picker = nullptr;
   EnableWindow(owner, TRUE);
   DestroyWindow(p.window);
-  DeleteObject(font);
+  DeleteObject(p.font);
+  DeleteObject(p.smallFont);
+  DeleteObject(p.iconFont);
+  DeleteObject(p.background);
+  DeleteObject(p.field);
   SetForegroundWindow(owner);
 }
 

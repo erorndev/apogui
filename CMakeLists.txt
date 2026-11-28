@@ -97,7 +97,7 @@ add_executable(ApoGUI WIN32
 target_link_libraries(ApoGUI PRIVATE
   apo_core
   yogacore
-  d3d11 dxgi d2d1 dwrite dwmapi
+  d3d11 dxgi d2d1 dwrite dwmapi uxtheme
 )
 target_compile_definitions(ApoGUI PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 
