@@ -12,6 +12,7 @@ add_executable(apo_core_tests
   SpectrumTests.cpp
   ProfileTests.cpp
   ToneTests.cpp
+  UpdateTests.cpp
   ValueParseTests.cpp
 )
 target_link_libraries(apo_core_tests PRIVATE apo_core Catch2::Catch2WithMain)

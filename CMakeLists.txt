@@ -56,6 +56,8 @@ add_library(apo_core
   src/core/Tone.h
   src/core/TextFile.cpp
   src/core/TextFile.h
+  src/core/Update.cpp
+  src/core/Update.h
   src/core/ValueParse.cpp
   src/core/ValueParse.h
   src/dsp/Biquad.cpp

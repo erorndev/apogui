@@ -3,6 +3,7 @@
 #include "core/AutoEq.h"
 #include "core/Http.h"
 #include "core/TextFile.h"
+#include "core/Update.h"
 #include "core/ConfigFile.h"
 #include "core/DeviceProfiles.h"
 #include "core/PeaceImport.h"
@@ -33,6 +34,8 @@
 
 #include <atomic>
 #include <cwchar>
+#include <fstream>
+#include <thread>
 
 #include <algorithm>
 #include <filesystem>
@@ -81,6 +84,13 @@ constexpr UINT kSaveDelayMs = 300;
 
 std::filesystem::path g_profilePath;
 apo::Profile g_generic;
+HANDLE g_instanceMutex = nullptr;
+std::optional<apo::Release> g_update;
+struct UpdateResult {
+  std::optional<apo::Release> release;
+  bool manual = false;
+};
+constexpr UINT kUpdateChecked = WM_APP + 4;
 constexpr UINT kDevicesChanged = WM_APP + 3;
 constexpr UINT_PTR kSpectrumTimer = 2;
 constexpr UINT kSpectrumIntervalMs = 33;
@@ -1255,6 +1265,94 @@ void ShowTrayMenu(HWND hwnd) {
   AfterInput(hwnd, true);
 }
 
+std::filesystem::path ExePath() {
+  wchar_t buffer[MAX_PATH]{};
+  GetModuleFileNameW(nullptr, buffer, MAX_PATH);
+  return buffer;
+}
+
+void RemoveOldExe() {
+  std::error_code ec;
+  std::filesystem::path old = ExePath();
+  old += L".old";
+  std::filesystem::remove(old, ec);
+}
+
+void CheckForUpdate(HWND hwnd, bool manual) {
+  std::thread([hwnd, manual] {
+    std::optional<apo::Release> release;
+    if (auto json = apo::HttpGet(apo::kLatestReleaseUrl))
+      release = apo::ParseLatestRelease(*json);
+    auto *result = new UpdateResult{release, manual};
+    if (!PostMessageW(hwnd, kUpdateChecked, 0,
+                      reinterpret_cast<LPARAM>(result)))
+      delete result;
+  }).detach();
+}
+
+bool HasUpdate() {
+  return g_update &&
+         apo::IsNewerVersion(g_update->version, ToUtf8(APOGUI_VERSION_W));
+}
+
+void InstallUpdate(HWND hwnd) {
+  if (!HasUpdate())
+    return;
+  std::wstring prompt = L"Download and install ApoGUI " +
+                        FromUtf8(g_update->version) +
+                        L"? ApoGUI restarts when it's done.";
+  if (MessageBoxW(hwnd, prompt.c_str(), L"ApoGUI",
+                  MB_YESNO | MB_ICONQUESTION) != IDYES)
+    return;
+  HCURSOR old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+  auto body = apo::HttpGet(g_update->downloadUrl);
+  SetCursor(old);
+  if (!body || body->size() < 100000 || !body->starts_with("MZ")) {
+    ShowError(hwnd, L"Couldn't download the update. Try again later.");
+    return;
+  }
+  std::filesystem::path exe = ExePath();
+  std::filesystem::path fresh = exe, retired = exe;
+  fresh += L".new";
+  retired += L".old";
+  {
+    std::ofstream out(fresh, std::ios::binary | std::ios::trunc);
+    out.write(body->data(), static_cast<std::streamsize>(body->size()));
+    if (!out) {
+      ShowError(hwnd, L"Couldn't save the update next to ApoGUI.exe. Check "
+                      L"that the folder is writable.");
+      return;
+    }
+  }
+  DeleteFileW(retired.c_str());
+  if (!MoveFileW(exe.c_str(), retired.c_str()) ||
+      !MoveFileW(fresh.c_str(), exe.c_str())) {
+    MoveFileW(retired.c_str(), exe.c_str());
+    DeleteFileW(fresh.c_str());
+    ShowError(hwnd, L"Couldn't replace ApoGUI.exe. Check that the folder is "
+                    L"writable.");
+    return;
+  }
+  if (KillTimer(hwnd, kSaveTimer))
+    SaveNow();
+  if (g_instanceMutex) {
+    CloseHandle(g_instanceMutex);
+    g_instanceMutex = nullptr;
+  }
+  std::wstring command = L"\"" + exe.wstring() + L"\"";
+  if (!IsWindowVisible(hwnd))
+    command += L" --tray";
+  STARTUPINFOW startup{sizeof(startup)};
+  PROCESS_INFORMATION process{};
+  if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0,
+                     nullptr, nullptr, &startup, &process)) {
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+  }
+  g_quitting = true;
+  PostMessageW(hwnd, WM_CLOSE, 0, 0);
+}
+
 enum MoreCommand : UINT {
   kMoreStartup = 1,
   kMorePowerHotkey,
@@ -1262,6 +1360,7 @@ enum MoreCommand : UINT {
   kMorePhase,
   kMoreExit,
   kMoreAbout,
+  kMoreUpdate,
   kMoreCrossfeedFirst = 50,
 };
 
@@ -1317,6 +1416,11 @@ void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
   AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(crossfeed),
               L"Headphone crossfeed");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  if (HasUpdate())
+    AppendMenuW(menu, MF_STRING, kMoreUpdate,
+                (L"Update to " + FromUtf8(g_update->version)).c_str());
+  else
+    AppendMenuW(menu, MF_STRING, kMoreUpdate, L"Check for updates");
   AppendMenuW(menu, MF_STRING, kMoreAbout, L"About ApoGUI");
   AppendMenuW(menu, MF_STRING, kMoreExit, L"Exit ApoGUI");
 
@@ -1347,6 +1451,12 @@ void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor) {
     break;
   case kMoreAbout:
     ShowAbout(hwnd);
+    break;
+  case kMoreUpdate:
+    if (HasUpdate())
+      InstallUpdate(hwnd);
+    else
+      CheckForUpdate(hwnd, true);
     break;
   default:
     if (id >= kMoreCrossfeedFirst &&
@@ -1659,6 +1769,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return -1;
     g_view = CreateView(hwnd);
     WatchDevices(hwnd);
+    RemoveOldExe();
+    CheckForUpdate(hwnd, false);
     FollowDefaultDevice();
     RefreshPresets();
     CheckConfig(hwnd);
@@ -1855,6 +1967,22 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   case WM_APP + 2:
     UpdateSpectrum(hwnd);
     return 0;
+  case kUpdateChecked: {
+    std::unique_ptr<UpdateResult> result(reinterpret_cast<UpdateResult *>(lp));
+    if (result->release)
+      g_update = result->release;
+    if (!result->manual)
+      return 0;
+    if (!result->release)
+      ShowError(hwnd, L"Couldn't check for updates. Check your internet "
+                      L"connection.");
+    else if (HasUpdate())
+      InstallUpdate(hwnd);
+    else
+      MessageBoxW(hwnd, L"You have the latest version of ApoGUI.", L"ApoGUI",
+                  MB_OK | MB_ICONINFORMATION);
+    return 0;
+  }
   case kDevicesChanged:
     if (KillTimer(hwnd, kSaveTimer))
       SaveNow();
@@ -1954,7 +2082,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
   }
 
   if (g_profileArg.empty()) {
-    CreateMutexW(nullptr, TRUE, L"ApoGUI.SingleInstance");
+    g_instanceMutex = CreateMutexW(nullptr, TRUE, L"ApoGUI.SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
       if (HWND existing = FindWindowW(L"ApoGUI", nullptr)) {
         if (!g_presetArg.empty()) {
