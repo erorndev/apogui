@@ -16,6 +16,7 @@ public:
 
   void SetActive(bool active);
   std::vector<float> Bands(size_t bands, double minHz, double maxHz);
+  bool Silent() const;
 
 private:
   void Run(std::stop_token stop);
@@ -24,6 +25,7 @@ private:
   Spectrum spectrum_;
   double sampleRate_ = 48000.0;
   std::atomic<bool> active_{false};
+  std::atomic<unsigned long long> lastSoundMs_{0};
   std::jthread thread_;
 };
 

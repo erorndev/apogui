@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ApoConfig.h"
+#include "core/EqDocument.h"
 #include "core/Profile.h"
 #include "core/Tone.h"
 #include "ui/Brushes.h"
@@ -62,16 +63,16 @@ public:
   void ImportProfile(Profile imported);
   void SwitchProfile(Profile next);
   void SetShowPhase(bool show) { showPhase_ = show; }
-  enum class BulkOp { Flatten, Expand, Compress, ShiftUp, ShiftDown, Clear,
-                      GraphicEq };
+  using BulkOp = EqDocument::BulkOp;
   void ApplyBulk(BulkOp op);
   void AdjustTone(Tone tone, double deltaDb);
   bool SetSpectrum(const std::vector<float> &bands);
+  bool SpectrumVisible() const { return spectrumVisible_; }
   bool SetComparing(bool comparing);
   bool Editing() const { return editor_.has_value() || capture_.has_value(); }
   const std::vector<Band> &CurrentBands() const { return Bands(); }
   void SetChannel(const std::string &channel);
-  const std::string &Channel() const { return channel_; }
+  const std::string &Channel() const { return doc_.Channel(); }
   void BeginNameEdit(bool rename);
   bool SetConfigWarning(bool warning);
   enum class Status { Running, Off, Problem };
@@ -86,7 +87,7 @@ public:
   std::optional<ViewAction> TakeAction();
   bool Dragging() const { return drag_.has_value(); }
   bool TakeEdited();
-  const Profile &GetProfile() const { return profile_; }
+  const Profile &GetProfile() const { return doc_.Current(); }
 
 private:
   struct Drag {
@@ -130,6 +131,7 @@ private:
   std::optional<Button> ButtonAt(float x, float y) const;
   std::optional<D2D1_RECT_F> ButtonRect(Button button) const;
   void Checkpoint();
+  void StructureChanged();
   bool Undo();
   bool Redo();
   void AddBand(double frequencyHz);
@@ -168,7 +170,7 @@ private:
   void DrawBandList(ID2D1DeviceContext *ctx, Text &text);
   void DrawSeparator(ID2D1DeviceContext *ctx);
 
-  Profile profile_;
+  EqDocument doc_;
   bool showPhase_ = false;
   ApoConfig config_;
   std::optional<ApoConfig> reference_;
@@ -177,7 +179,6 @@ private:
   double peakDb_ = 0.0;
   bool comparing_ = false;
   bool spectrumVisible_ = false;
-  std::string channel_;
   std::wstring message_;
   Palette palette_ = theme::kDark;
   bool stacked_ = false;
@@ -192,8 +193,6 @@ private:
   std::optional<ViewAction> action_;
   std::vector<std::pair<Button, D2D1_RECT_F>> buttons_;
   std::vector<std::wstring> presetNames_;
-  std::vector<Profile> undo_;
-  std::vector<Profile> redo_;
   Brushes brushes_;
   YogaTree root_;
   YGNodeRef toolbar_ = nullptr;

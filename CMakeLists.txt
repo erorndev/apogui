@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ApoGUI VERSION 0.6.0 LANGUAGES CXX)
+project(ApoGUI VERSION 0.6.1 LANGUAGES CXX)
 
 if(NOT WIN32)
   message(FATAL_ERROR "ApoGUI targets Windows only (Direct2D, DirectWrite, D3D11).")
@@ -38,6 +38,8 @@ add_library(apo_core
   src/core/Band.h
   src/core/ConfigFile.cpp
   src/core/ConfigFile.h
+  src/core/EqDocument.cpp
+  src/core/EqDocument.h
   src/core/DeviceProfiles.cpp
   src/core/DeviceProfiles.h
   src/core/Http.cpp

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ApoConfig.h"
+#include "dsp/Response.h"
 #include "ui/Brushes.h"
 #include "ui/Text.h"
 #include "ui/Theme.h"
@@ -11,8 +12,6 @@
 
 namespace apo {
 
-inline constexpr double kCurveMinHz = 20.0;
-inline constexpr double kCurveMaxHz = 20000.0;
 inline constexpr float kMarkerRadius = 8.0f;
 
 struct CurvePlot {

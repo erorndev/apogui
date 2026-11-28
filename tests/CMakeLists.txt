@@ -5,6 +5,7 @@ add_executable(apo_core_tests
   BiquadTests.cpp
   ConfigFileTests.cpp
   DeviceProfilesTests.cpp
+  EqDocumentTests.cpp
   FirstRunTests.cpp
   PeaceImportTests.cpp
   PresetsTests.cpp

@@ -1163,6 +1163,8 @@ void SaveSettingsAndHotkeys(HWND hwnd) {
 }
 
 std::unique_ptr<apo::LoopbackCapture> g_capture;
+bool g_spectrumIdle = false;
+constexpr UINT kSpectrumIdleIntervalMs = 250;
 
 void UpdateSpectrum(HWND hwnd) {
   bool want = g_settings.showSpectrum && IsWindowVisible(hwnd) &&
@@ -1171,6 +1173,7 @@ void UpdateSpectrum(HWND hwnd) {
     if (!g_capture)
       g_capture = std::make_unique<apo::LoopbackCapture>();
     g_capture->SetActive(true);
+    g_spectrumIdle = false;
     SetTimer(hwnd, kSpectrumTimer, kSpectrumIntervalMs, nullptr);
   } else {
     if (g_capture)
@@ -2379,6 +2382,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   case WM_TIMER:
     if (wp == kSpectrumTimer && g_capture) {
+      bool idle = g_capture->Silent() && !g_view->SpectrumVisible();
+      if (idle != g_spectrumIdle) {
+        g_spectrumIdle = idle;
+        SetTimer(hwnd, kSpectrumTimer,
+                 idle ? kSpectrumIdleIntervalMs : kSpectrumIntervalMs, nullptr);
+      }
+      if (idle)
+        return 0;
       if (g_view->SetSpectrum(g_capture->Bands(kSpectrumBands, apo::kCurveMinHz,
                                                apo::kCurveMaxHz)))
         InvalidateRect(hwnd, nullptr, FALSE);

@@ -7,6 +7,7 @@
 #include <wrl/client.h>
 
 #include <chrono>
+#include <cmath>
 
 using Microsoft::WRL::ComPtr;
 
@@ -17,6 +18,8 @@ constexpr REFERENCE_TIME kBufferDuration = 200000;
 constexpr auto kPollInterval = std::chrono::milliseconds(10);
 constexpr auto kRetryInterval = std::chrono::seconds(1);
 constexpr auto kIdleInterval = std::chrono::milliseconds(100);
+constexpr unsigned long long kSilenceAfterMs = 300;
+constexpr float kSoundThreshold = 1e-5f;
 
 bool IsFloat(const WAVEFORMATEX *format) {
   if (format->wFormatTag == WAVE_FORMAT_IEEE_FLOAT)
@@ -40,6 +43,10 @@ LoopbackCapture::~LoopbackCapture() {
 }
 
 void LoopbackCapture::SetActive(bool active) { active_ = active; }
+
+bool LoopbackCapture::Silent() const {
+  return GetTickCount64() - lastSoundMs_ > kSilenceAfterMs;
+}
 
 std::vector<float> LoopbackCapture::Bands(size_t bands, double minHz,
                                           double maxHz) {
@@ -102,12 +109,16 @@ void LoopbackCapture::Run(std::stop_token stop) {
         mono.assign(frames, 0.0f);
         if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT)) {
           const float *samples = reinterpret_cast<const float *>(data);
+          bool sound = false;
           for (UINT32 f = 0; f < frames; ++f) {
             float sum = 0.0f;
             for (UINT c = 0; c < channels; ++c)
               sum += samples[f * channels + c];
             mono[f] = sum / static_cast<float>(channels);
+            sound = sound || std::abs(mono[f]) > kSoundThreshold;
           }
+          if (sound)
+            lastSoundMs_ = GetTickCount64();
         }
         capture->ReleaseBuffer(frames);
         std::lock_guard lock(mutex_);
