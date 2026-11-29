@@ -1,5 +1,7 @@
 #include "app/App.h"
 
+#include "ui/AppIcon.h"
+
 namespace
 {
 
@@ -178,8 +180,7 @@ void ShowAbout(HWND owner)
   apo::ApplyWindowAppearance(a.window, g_app.palette);
   a.title = apo::CreateUiFont(px(20));
   a.body = apo::CreateUiFont(px(14));
-  a.icon = static_cast<HICON>(
-      LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, px(48), px(48), 0));
+  a.icon = apo::CreateAppIcon(px(48), g_app.palette.accent.rgb);
   g_about = &a;
   EnableWindow(owner, FALSE);
   ShowWindow(a.window, SW_SHOW);

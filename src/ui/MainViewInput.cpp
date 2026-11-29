@@ -149,6 +149,9 @@ namespace apo
     case Button::BandMenu:
       action_ = ViewAction{ViewAction::Kind::BandMenu, anchor};
       break;
+    case Button::Effects:
+      action_ = ViewAction{ViewAction::Kind::EffectsMenu, anchor};
+      break;
     case Button::Mute:
     case Button::Invert: {
       Checkpoint();

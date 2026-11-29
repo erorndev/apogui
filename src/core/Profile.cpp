@@ -256,8 +256,7 @@ namespace apo
   std::optional<Profile> ParseProfile(std::string_view yaml)
   {
     try {
-      ryml::Tree tree =
-          ryml::parse_in_arena(ryml::csubstr(yaml.data(), yaml.size()));
+      ryml::Tree tree = ParseYaml(yaml);
       return ReadProfile(tree.crootref());
     } catch (const std::exception &) {
       return std::nullopt;

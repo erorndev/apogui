@@ -1,6 +1,7 @@
-#include "ui/PopupMenu.h"
+﻿#include "ui/PopupMenu.h"
 
 #include <dwmapi.h>
+#include <windowsx.h>
 
 #include <algorithm>
 #include <string>
@@ -21,6 +22,7 @@ namespace apo
     constexpr int kChevronWidth = 20;
     constexpr int kMinWidth = 160;
     constexpr int kRadius = 4;
+    constexpr int kMaxHeight = 480;
 
     struct Item {
       std::wstring text;
@@ -39,6 +41,8 @@ namespace apo
       std::vector<Item> items;
       int hover = -1;
       RECT rect{};
+      int scroll = 0;
+      int content = 0;
     };
 
     struct Session {
@@ -50,6 +54,8 @@ namespace apo
       std::vector<Popup> stack;
       UINT result = 0;
       bool done = false;
+      bool armed = false;
+      POINT opened{};
     };
 
     Session *g_session = nullptr;
@@ -132,7 +138,10 @@ namespace apo
       int inset = Px(kPadding);
       for (size_t i = 0; i < popup.items.size(); ++i) {
         const Item &item = popup.items[i];
-        RECT row{inset, item.top, client.right - inset, item.top + item.height};
+        int top = item.top - popup.scroll;
+        if (top + item.height <= 0 || top >= client.bottom)
+          continue;
+        RECT row{inset, top, client.right - inset, top + item.height};
         if (item.separator) {
           int mid = (row.top + row.bottom) / 2;
           RECT line{row.left + Px(8), mid, row.right - Px(8), mid + 1};
@@ -178,6 +187,22 @@ namespace apo
                     DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         }
       }
+
+      int strip = Px(14);
+      SelectObject(dc, g_session->icons);
+      SetTextColor(dc, Blend(palette.label, palette.background, 0.6f));
+      if (popup.scroll > 0) {
+        RECT top{0, 0, client.right, strip};
+        FillSolid(dc, top, ToColorRef(palette.background.rgb));
+        DrawTextW(dc, L"\xE70E", 1, &top,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+      }
+      if (popup.scroll + client.bottom < popup.content) {
+        RECT bottom{0, client.bottom - strip, client.right, client.bottom};
+        FillSolid(dc, bottom, ToColorRef(palette.background.rgb));
+        DrawTextW(dc, L"\xE70D", 1, &bottom,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+      }
     }
 
     Popup *FindPopup(HWND hwnd)
@@ -200,6 +225,7 @@ namespace apo
 
     int ItemAt(const Popup &popup, int y)
     {
+      y += popup.scroll;
       for (size_t i = 0; i < popup.items.size(); ++i) {
         const Item &item = popup.items[i];
         if (y >= item.top && y < item.top + item.height)
@@ -226,8 +252,33 @@ namespace apo
       if (!item.sub || item.disabled)
         return;
       RECT parent = popup.rect;
-      POINT at{parent.right - Px(2), parent.top + item.top - Px(kPadding)};
+      POINT at{parent.right - Px(2),
+               parent.top + item.top - popup.scroll - Px(kPadding)};
       OpenPopup(item.sub, at, MenuAnchor::TopLeft, &parent);
+    }
+
+    void ScrollTo(Popup &popup, int scroll)
+    {
+      RECT client{};
+      GetClientRect(popup.hwnd, &client);
+      int limit = std::max(0, popup.content - static_cast<int>(client.bottom));
+      scroll = std::clamp(scroll, 0, limit);
+      if (scroll == popup.scroll)
+        return;
+      popup.scroll = scroll;
+      InvalidateRect(popup.hwnd, nullptr, FALSE);
+    }
+
+    void EnsureVisible(Popup &popup, int index)
+    {
+      RECT client{};
+      GetClientRect(popup.hwnd, &client);
+      const Item &item = popup.items[index];
+      int pad = Px(kPadding);
+      if (item.top - pad < popup.scroll)
+        ScrollTo(popup, item.top - pad);
+      else if (item.top + item.height + pad > popup.scroll + client.bottom)
+        ScrollTo(popup, item.top + item.height + pad - client.bottom);
     }
 
     void SetHover(size_t depth, int index, bool openSub)
@@ -270,6 +321,7 @@ namespace apo
                           : (index + direction + count) % count;
         const Item &item = popup.items[index];
         if (!item.separator && !item.disabled) {
+          EnsureVisible(popup, index);
           SetHover(depth, index, false);
           return;
         }
@@ -297,6 +349,12 @@ namespace apo
           break;
         TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd};
         TrackMouseEvent(&track);
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        int slop = Px(4);
+        if (std::abs(cursor.x - g_session->opened.x) > slop ||
+            std::abs(cursor.y - g_session->opened.y) > slop)
+          g_session->armed = true;
         int index = ItemAt(*popup, static_cast<short>(HIWORD(lp)));
         if (index >= 0 && popup->items[index].separator)
           index = -1;
@@ -316,10 +374,15 @@ namespace apo
       case WM_LBUTTONUP:
       case WM_RBUTTONUP: {
         Popup *popup = FindPopup(hwnd);
-        if (popup)
+        if (popup && g_session->armed)
           Choose(Depth(hwnd), ItemAt(*popup, static_cast<short>(HIWORD(lp))));
         return 0;
       }
+      case WM_LBUTTONDOWN:
+      case WM_RBUTTONDOWN:
+        if (g_session)
+          g_session->armed = true;
+        return 0;
       }
       return DefWindowProcW(hwnd, msg, wp, lp);
     }
@@ -346,12 +409,20 @@ namespace apo
       HDC screen = GetDC(nullptr);
       SIZE size = Layout(popup, screen);
       ReleaseDC(nullptr, screen);
+      popup.content = size.cy;
 
       MONITORINFO monitor{sizeof(monitor)};
       GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &monitor);
       RECT work = monitor.rcWork;
+      int below = work.bottom - at.y;
+      int above = at.y - work.top;
+      bool down = anchor == MenuAnchor::TopLeft;
+      if (!parent && size.cy > (down ? below : above))
+        down = below >= above;
+      int room = parent ? work.bottom - work.top : (down ? below : above);
+      size.cy = std::min<int>({size.cy, room, Px(kMaxHeight)});
       int x = at.x;
-      int y = anchor == MenuAnchor::BottomLeft ? at.y - size.cy : at.y;
+      int y = down ? at.y : at.y - size.cy;
       if (x + size.cx > work.right)
         x = parent ? parent->left - size.cx + Px(2) : work.right - size.cx;
       if (y + size.cy > work.bottom)
@@ -427,7 +498,7 @@ namespace apo
   }
 
   UINT ShowPopupMenu(HWND owner, HMENU menu, POINT at, MenuAnchor anchor,
-                     const Palette &palette)
+                     const Palette &palette, const RECT *button)
   {
     if (g_session)
       return 0;
@@ -442,10 +513,12 @@ namespace apo
     session.font = CreateUiFont(Px(13));
     session.icons = CreateFaceFont(L"Segoe Fluent Icons", Px(12));
 
+    GetCursorPos(&session.opened);
     HWND foreground = GetForegroundWindow();
     OpenPopup(menu, at, anchor, nullptr);
 
     MSG msg{};
+    MSG replay{};
     bool quit = false;
     while (!session.done && !session.stack.empty()) {
       if (GetForegroundWindow() != foreground)
@@ -470,10 +543,32 @@ namespace apo
           GetCursorPos(&p);
           if (!InsideAny(p)) {
             session.done = true;
+            if (!button || !PtInRect(button, p))
+              replay = msg;
             continue;
           }
         }
         break;
+      case WM_MOUSEWHEEL: {
+        POINT p{GET_X_LPARAM(msg.lParam), GET_Y_LPARAM(msg.lParam)};
+        for (size_t depth = 0; depth < session.stack.size(); ++depth) {
+          Popup &popup = session.stack[depth];
+          if (!PtInRect(&popup.rect, p))
+            continue;
+          int notches = GET_WHEEL_DELTA_WPARAM(msg.wParam) / WHEEL_DELTA;
+          int before = popup.scroll;
+          ScrollTo(popup, popup.scroll - notches * Px(kRowHeight) * 3);
+          if (popup.scroll != before) {
+            CloseAbove(depth);
+            int index = ItemAt(session.stack[depth], p.y - popup.rect.top);
+            if (index >= 0 && session.stack[depth].items[index].separator)
+              index = -1;
+            SetHover(depth, index, false);
+          }
+          break;
+        }
+        continue;
+      }
       case WM_KEYDOWN:
       case WM_SYSKEYDOWN:
         HandleKey(msg.wParam);
@@ -494,6 +589,8 @@ namespace apo
     DeleteObject(session.font);
     DeleteObject(session.icons);
     g_session = nullptr;
+    if (replay.hwnd && IsWindow(replay.hwnd))
+      PostMessageW(replay.hwnd, replay.message, replay.wParam, replay.lParam);
     if (quit)
       PostQuitMessage(static_cast<int>(msg.wParam));
     return session.done ? session.result : 0;

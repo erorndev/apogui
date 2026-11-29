@@ -4,7 +4,10 @@
 #include "core/YamlUtil.h"
 
 #include <algorithm>
+#include <cctype>
+#include <charconv>
 #include <exception>
+#include <format>
 #include <system_error>
 
 namespace apo
@@ -42,6 +45,28 @@ namespace apo
       node["key"] << hotkey.key;
     }
 
+    bool ReadColorField(ryml::ConstNodeRef map, std::string_view key,
+                        std::optional<uint32_t> &out)
+    {
+      ryml::ConstNodeRef node = map.find_child(Key(key));
+      if (!node.readable())
+        return true;
+      auto text = ReadString(node);
+      if (!text)
+        return false;
+      auto color = ParseHexColor(*text);
+      if (!color)
+        return false;
+      out = *color;
+      return true;
+    }
+
+    void WriteColor(ryml::Tree &tree, ryml::NodeRef node, uint32_t rgb)
+    {
+      node.set_val(Arena(tree, FormatHexColor(rgb)));
+      node |= ryml::VAL_DQUO;
+    }
+
     std::optional<Settings> ReadSettings(ryml::ConstNodeRef root)
     {
       Settings settings;
@@ -58,6 +83,9 @@ namespace apo
       }
       if (!ReadField(root, "show_spectrum", settings.showSpectrum) ||
           !ReadField(root, "show_phase", settings.showPhase) ||
+          !ReadColorField(root, "accent_color", settings.theme.accentRgb) ||
+          !ReadColorField(root, "background_color",
+                          settings.theme.backgroundRgb) ||
           !ReadList(root.find_child("preset_hotkeys"), settings.presets,
                     ReadPresetHotkey))
         return std::nullopt;
@@ -66,11 +94,30 @@ namespace apo
 
   }
 
+  std::optional<uint32_t> ParseHexColor(std::string_view text)
+  {
+    if (!text.empty() && text.front() == '#')
+      text.remove_prefix(1);
+    if (text.size() != 6 || !std::ranges::all_of(text, [](char c) {
+          return std::isxdigit(static_cast<unsigned char>(c)) != 0;
+        }))
+      return std::nullopt;
+    uint32_t value = 0;
+    auto [end, ec] = std::from_chars(text.data(), text.data() + 6, value, 16);
+    if (ec != std::errc{} || end != text.data() + 6)
+      return std::nullopt;
+    return value;
+  }
+
+  std::string FormatHexColor(uint32_t rgb)
+  {
+    return std::format("#{:06X}", rgb & 0xFFFFFFu);
+  }
+
   std::optional<Settings> ParseSettings(std::string_view yaml)
   {
     try {
-      ryml::Tree tree =
-          ryml::parse_in_arena(ryml::csubstr(yaml.data(), yaml.size()));
+      ryml::Tree tree = ParseYaml(yaml);
       return ReadSettings(tree.crootref());
     } catch (const std::exception &) {
       return std::nullopt;
@@ -87,6 +134,10 @@ namespace apo
       WriteBool(root["show_spectrum"], false);
     if (settings.showPhase)
       WriteBool(root["show_phase"], true);
+    if (settings.theme.accentRgb)
+      WriteColor(tree, root["accent_color"], *settings.theme.accentRgb);
+    if (settings.theme.backgroundRgb)
+      WriteColor(tree, root["background_color"], *settings.theme.backgroundRgb);
     ryml::NodeRef presets = root["preset_hotkeys"];
     presets.set_seq();
     for (const Hotkey &hotkey : settings.presets)

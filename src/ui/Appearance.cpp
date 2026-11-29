@@ -1,47 +1,54 @@
 #include "ui/Appearance.h"
 
+#include "ui/Gdi.h"
+
 #include <dwmapi.h>
 
 #include <array>
-#include <optional>
 
 namespace apo
 {
   namespace
   {
 
-    constexpr int kAccentLight2 = 1;
-    constexpr int kAccentDark1 = 4;
-
-    bool SystemPrefersDark()
-    {
-      DWORD value = 1;
-      DWORD size = sizeof(value);
-      if (RegGetValueW(HKEY_CURRENT_USER,
-                       L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\"
-                       L"Personalize",
-                       L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &value,
-                       &size) != ERROR_SUCCESS)
-        return false;
-      return value == 0;
-    }
+    constexpr wchar_t kPersonalizeKey[] =
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+    constexpr wchar_t kAccentKey[] =
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent";
+    constexpr int kAccentLight2Index = 1;
+    constexpr int kAccentDark1Index = 4;
+    constexpr WORD kAllowDarkModeForWindowOrdinal = 133;
+    constexpr WORD kSetPreferredAppModeOrdinal = 135;
+    constexpr WORD kFlushMenuThemesOrdinal = 136;
 
     std::optional<uint32_t> AccentShade(int index)
     {
       std::array<BYTE, 32> palette{};
       DWORD size = static_cast<DWORD>(palette.size());
-      if (RegGetValueW(
-              HKEY_CURRENT_USER,
-              L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\"
-              L"Accent",
-              L"AccentPalette", RRF_RT_REG_BINARY, nullptr, palette.data(),
-              &size) != ERROR_SUCCESS ||
+      if (RegGetValueW(HKEY_CURRENT_USER, kAccentKey, L"AccentPalette",
+                       RRF_RT_REG_BINARY, nullptr, palette.data(),
+                       &size) != ERROR_SUCCESS ||
           size < palette.size())
         return std::nullopt;
       const BYTE *rgba = palette.data() + index * 4;
       return (uint32_t{rgba[0]} << 16) | (uint32_t{rgba[1]} << 8) | rgba[2];
     }
 
+  }
+
+  bool SystemPrefersDark()
+  {
+    DWORD value = 1;
+    DWORD size = sizeof(value);
+    if (RegGetValueW(HKEY_CURRENT_USER, kPersonalizeKey, L"AppsUseLightTheme",
+                     RRF_RT_REG_DWORD, nullptr, &value, &size) != ERROR_SUCCESS)
+      return false;
+    return value == 0;
+  }
+
+  SystemAccents ReadSystemAccents()
+  {
+    return {AccentShade(kAccentLight2Index), AccentShade(kAccentDark1Index)};
   }
 
   void AllowDarkMenus()
@@ -53,9 +60,9 @@ namespace apo
     using SetPreferredAppMode = int(WINAPI *)(int);
     using FlushMenuThemes = void(WINAPI *)();
     auto setMode = reinterpret_cast<SetPreferredAppMode>(
-        GetProcAddress(uxtheme, MAKEINTRESOURCEA(135)));
+        GetProcAddress(uxtheme, MAKEINTRESOURCEA(kSetPreferredAppModeOrdinal)));
     auto flush = reinterpret_cast<FlushMenuThemes>(
-        GetProcAddress(uxtheme, MAKEINTRESOURCEA(136)));
+        GetProcAddress(uxtheme, MAKEINTRESOURCEA(kFlushMenuThemesOrdinal)));
     constexpr int kAllowDark = 1;
     if (setMode)
       setMode(kAllowDark);
@@ -63,28 +70,36 @@ namespace apo
       flush();
   }
 
-  Palette SystemPalette()
+  Palette BuildPalette(const ThemeChoice &choice)
   {
-    bool dark = SystemPrefersDark();
-    Palette palette = dark ? theme::kDark : theme::kLight;
-    if (auto accent = AccentShade(dark ? kAccentLight2 : kAccentDark1))
-      palette.accent.rgb = *accent;
+    Palette palette = choice.dark ? theme::kDark : theme::kLight;
+    if (choice.background) {
+      uint32_t background =
+          ReadableBackground(*choice.background, palette.label.rgb);
+      palette.background.rgb = background;
+      palette.secondaryLabel.rgb = ReadableInk(palette.secondaryLabel.rgb,
+                                               palette.label.rgb, background);
+      palette.error.rgb =
+          ReadableInk(palette.error.rgb, palette.label.rgb, background);
+    }
+    if (choice.accent)
+      palette.accent.rgb = *choice.accent;
+    palette.onAccent = Color{InkOn(palette.accent.rgb)};
     return palette;
   }
 
   void ApplyWindowAppearance(HWND hwnd, const Palette &palette)
   {
-    BOOL dark = palette.dark ? TRUE : FALSE;
     if (HMODULE uxtheme = GetModuleHandleW(L"uxtheme.dll")) {
       using AllowDarkModeForWindow = bool(WINAPI *)(HWND, bool);
-      if (auto allow = reinterpret_cast<AllowDarkModeForWindow>(
-              GetProcAddress(uxtheme, MAKEINTRESOURCEA(133))))
+      if (auto allow = reinterpret_cast<AllowDarkModeForWindow>(GetProcAddress(
+              uxtheme, MAKEINTRESOURCEA(kAllowDarkModeForWindowOrdinal))))
         allow(hwnd, palette.dark);
     }
+    BOOL dark = palette.dark ? TRUE : FALSE;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark,
                           sizeof(dark));
-    uint32_t rgb = palette.background.rgb;
-    COLORREF caption = RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+    COLORREF caption = ToColorRef(palette.background.rgb);
     DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
   }
 

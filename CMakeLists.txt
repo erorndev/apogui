@@ -15,7 +15,9 @@ set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 
 set(RYML_DEFAULT_CALLBACK_USES_EXCEPTIONS ON CACHE BOOL "" FORCE)
 set(RYML_INSTALL OFF CACHE BOOL "" FORCE)
+add_compile_options(/EHsc)
 add_subdirectory(vendor/rapidyaml)
+target_compile_options(ryml PRIVATE /FIstdexcept)
 
 set(KISSFFT_TEST OFF CACHE BOOL "" FORCE)
 set(KISSFFT_TOOLS OFF CACHE BOOL "" FORCE)
@@ -56,6 +58,8 @@ add_library(apo_core
   src/core/StringUtil.cpp
   src/core/StringUtil.h
   src/core/Settings.h
+  src/core/ThemeRules.cpp
+  src/core/ThemeRules.h
   src/core/Tone.cpp
   src/core/Tone.h
   src/core/TextFile.cpp
@@ -85,8 +89,10 @@ add_executable(ApoGUI WIN32
   src/ApoGUI.rc
   src/Main.cpp
   src/app/AboutWindow.cpp
+  src/app/SettingsWindow.cpp
   src/app/App.cpp
   src/app/App.h
+  src/app/ColorPicker.cpp
   src/app/DeviceWatcher.cpp
   src/app/HeadphonePicker.cpp
   src/app/Menus.cpp
@@ -118,6 +124,8 @@ add_executable(ApoGUI WIN32
   src/ui/ResponseCurve.h
   src/ui/TitleBar.cpp
   src/ui/TitleBar.h
+  src/ui/AppIcon.cpp
+  src/ui/AppIcon.h
   src/ui/TrayIcon.cpp
   src/ui/TrayIcon.h
   src/ui/Text.cpp

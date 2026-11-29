@@ -29,6 +29,8 @@ namespace apo
     return tree.to_arena(Key(text));
   }
 
+  ryml::Tree ParseYaml(std::string_view text);
+
   std::optional<std::string> ReadString(ryml::ConstNodeRef node);
   std::optional<bool> ReadBool(ryml::ConstNodeRef node);
 

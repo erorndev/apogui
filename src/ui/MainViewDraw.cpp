@@ -128,6 +128,16 @@ namespace apo
         shown = base + L"…";
       }
     }
+    if (right <= 0.0f && minX > 0.0f) {
+      float available = minX - x - chrome;
+      std::wstring base(label);
+      while (base.size() > 1 && text.Measure(shown, theme::kBody) > available) {
+        base.pop_back();
+        while (base.size() > 1 && base.back() == L' ')
+          base.pop_back();
+        shown = base + L"…";
+      }
+    }
     float width = text.Measure(shown, theme::kBody) + chrome;
     if (right > 0.0f)
       x = right - width;
@@ -141,25 +151,29 @@ namespace apo
   {
     D2D1_RECT_F bar = AbsoluteRect(toolbar_);
     float centerY = (bar.top + bar.bottom) * 0.5f;
-    std::wstring preset = PresetName();
-    bool editingName = editor_ && editor_->field == Field::Name;
-    float after = 0.0f;
-    if (editingName) {
-      after = EditorRect().right;
-    } else {
-      DrawMenuButton(ctx, text, Button::Preset, bar.left - kButtonPadding, 0.0f,
-                     centerY, preset.empty() ? L"No preset" : preset,
-                     preset.empty() ? palette_.secondaryLabel : palette_.label);
-      after = ButtonRect(Button::Preset)->right;
-    }
+    float right = bar.right + kButtonPadding;
+    D2D1_RECT_F more = D2D1::RectF(right - kButtonHeight - 4.0f,
+                                   centerY - kButtonHeight * 0.5f, right,
+                                   centerY + kButtonHeight * 0.5f);
+    buttons_.emplace_back(Button::More, more);
+    if (hoveredButton_ == Button::More)
+      ctx->FillRoundedRectangle(D2D1::RoundedRect(more, 4.0f, 4.0f),
+                                brushes_.Get(ctx, {palette_.label.rgb, 0.08f}));
+    text.Draw(ctx, kMoreGlyph, more, brushes_.Get(ctx, palette_.label),
+              theme::kGlyph);
+
+    float effects = DrawMenuButton(ctx, text, Button::Effects, 0.0f,
+                                   more.left - theme::kSpaceSm, centerY,
+                                   EffectsText(), palette_.label);
 
     std::wstring_view state = doc_.Current().enabled ? L"On" : L"Off";
     float powerWidth = kSwitchWidth + theme::kSpaceSm +
                        text.Measure(L"Off", theme::kCaption) +
                        kButtonPadding * 2.0f;
-    D2D1_RECT_F power = D2D1::RectF(
-        after + theme::kSpaceSm, centerY - kButtonHeight * 0.5f,
-        after + theme::kSpaceSm + powerWidth, centerY + kButtonHeight * 0.5f);
+    float powerRight = effects - theme::kSpaceLg;
+    D2D1_RECT_F power =
+        D2D1::RectF(powerRight - powerWidth, centerY - kButtonHeight * 0.5f,
+                    powerRight, centerY + kButtonHeight * 0.5f);
     buttons_.emplace_back(Button::Power, power);
     if (hoveredButton_ == Button::Power)
       ctx->FillRoundedRectangle(D2D1::RoundedRect(power, 4.0f, 4.0f),
@@ -194,54 +208,68 @@ namespace apo
                           power.bottom),
               brushes_.Get(ctx, palette_.label), theme::kCaption);
 
-    float right = bar.right + kButtonPadding;
-    D2D1_RECT_F more = D2D1::RectF(right - kButtonHeight - 4.0f,
-                                   centerY - kButtonHeight * 0.5f, right,
-                                   centerY + kButtonHeight * 0.5f);
-    buttons_.emplace_back(Button::More, more);
-    if (hoveredButton_ == Button::More)
-      ctx->FillRoundedRectangle(D2D1::RoundedRect(more, 4.0f, 4.0f),
-                                brushes_.Get(ctx, {palette_.label.rgb, 0.08f}));
-    text.Draw(ctx, kMoreGlyph, more, brushes_.Get(ctx, palette_.label),
-              theme::kGlyph);
-    right = more.left - theme::kSpaceSm;
-
-    if (capture_) {
-      std::wstring prompt = L"Press a shortcut for " + *capture_ +
-                            L". Backspace clears, Esc cancels.";
-      text.Draw(ctx, prompt,
-                D2D1::RectF(power.right + theme::kSpaceLg, power.top,
-                            right - theme::kSpaceLg, power.bottom),
-                brushes_.Get(ctx, palette_.accent), theme::kCaption);
+    float limit = power.left - theme::kSpaceLg;
+    std::wstring preset = PresetName();
+    float x = bar.left - kButtonPadding;
+    if (editor_ && editor_->field == Field::Name) {
+      x = EditorRect().right + theme::kSpaceSm;
+    } else {
+      DrawMenuButton(ctx, text, Button::Preset, x, 0.0f, centerY,
+                     preset.empty() ? L"No preset" : preset,
+                     preset.empty() ? palette_.secondaryLabel : palette_.label,
+                     limit);
+      if (auto rect = ButtonRect(Button::Preset))
+        x = rect->right + theme::kSpaceSm;
     }
+    DrawMenuButton(ctx, text, Button::Device, x, 0.0f, centerY,
+                   DeviceText(doc_.Current().device), palette_.label, limit);
+    if (auto rect = ButtonRect(Button::Device))
+      x = rect->right + theme::kSpaceSm;
+    DrawMenuButton(ctx, text, Button::Channel, x, 0.0f, centerY,
+                   ChannelText(doc_.Channel()), palette_.label, limit);
+  }
 
-    float minX = power.right + theme::kSpaceSm;
-    right = DrawMenuButton(ctx, text, Button::Channel, 0.0f, right, centerY,
-                           ChannelText(doc_.Channel()), palette_.label, minX);
-    right = DrawMenuButton(
-        ctx, text, Button::Device, 0.0f, right - theme::kSpaceSm, centerY,
-        DeviceText(doc_.Current().device), palette_.label, minX);
+  std::wstring MainView::EffectsText() const
+  {
+    const Profile &profile = doc_.Current();
+    int active = (profile.crossfeed > 0 ? 1 : 0);
+    for (const VstPlugin &plugin : profile.plugins)
+      active += plugin.enabled ? 1 : 0;
+    return active == 0 ? L"Effects" : std::format(L"Effects ({})", active);
+  }
 
-    if (!configWarning_)
+  bool MainView::BannerVisible() const
+  {
+    return configWarning_ || status_ == Status::Problem;
+  }
+
+  void MainView::DrawBanner(ID2D1DeviceContext *ctx, Text &text)
+  {
+    if (!BannerVisible())
       return;
-    std::wstring_view fix = L"Use ApoGUI";
-    float fixWidth =
-        text.Measure(fix, theme::kCaption) + kButtonPadding * 2.0f + 2.0f;
-    D2D1_RECT_F button = D2D1::RectF(
-        right - theme::kSpaceLg - fixWidth, centerY - kButtonHeight * 0.5f,
-        right - theme::kSpaceLg, centerY + kButtonHeight * 0.5f);
-    DrawButton(ctx, text, Button::FixConfig, button, fix, palette_.accent,
-               false);
-    std::wstring_view warning = L"Equalizer APO isn't using these settings";
-    float warningWidth = text.Measure(warning, theme::kCaption);
-    text.Draw(ctx, warning,
-              D2D1::RectF(button.left - warningWidth - 2.0f, button.top,
-                          button.left, button.bottom),
+    D2D1_RECT_F row = AbsoluteRect(footer_);
+    float centerY = (row.top + row.bottom) * 0.5f;
+    float right = row.right + kButtonPadding;
+    if (configWarning_) {
+      std::wstring_view fix = L"Use ApoGUI";
+      float fixWidth =
+          text.Measure(fix, theme::kCaption) + kButtonPadding * 2.0f + 2.0f;
+      D2D1_RECT_F button =
+          D2D1::RectF(right - fixWidth, centerY - kButtonHeight * 0.5f, right,
+                      centerY + kButtonHeight * 0.5f);
+      DrawButton(ctx, text, Button::FixConfig, button, fix, palette_.accent,
+                 false);
+      right = button.left - theme::kSpaceSm;
+    }
+    std::wstring message = statusText_.empty()
+                               ? L"Equalizer APO isn't using these settings"
+                               : statusText_;
+    text.Draw(ctx, message, D2D1::RectF(row.left, row.top, right, row.bottom),
               brushes_.Get(ctx, palette_.error), theme::kCaption);
   }
 
-  void MainView::DrawPreampControls(ID2D1DeviceContext *ctx, Text &text,
-                                    const D2D1_RECT_F &header)
+  float MainView::DrawPreampControls(ID2D1DeviceContext *ctx, Text &text,
+                                     const D2D1_RECT_F &header)
   {
     D2D1_RECT_F row = header;
     float centerY = (row.top + row.bottom) * 0.5f;
@@ -304,10 +332,12 @@ namespace apo
               D2D1::RectF(field.left - labelWidth - 2.0f, field.top, field.left,
                           field.bottom),
               brushes_.Get(ctx, palette_.secondaryLabel), theme::kCaption);
+    return field.left - labelWidth - 2.0f;
   }
 
   void MainView::Draw(ID2D1DeviceContext *ctx, Text &text)
   {
+    ctx->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_DEFAULT);
     ctx->Clear(D2D1::ColorF(palette_.background.rgb));
     buttons_.clear();
     DrawToolbar(ctx, text);
@@ -323,13 +353,7 @@ namespace apo
                                  rangeDb_, showPhase_});
     DrawSeparator(ctx);
     DrawBandList(ctx, text);
-    if (!statusText_.empty()) {
-      Color ink = status_ == Status::Running ? palette_.success
-                  : status_ == Status::Off   ? palette_.secondaryLabel
-                                             : palette_.error;
-      text.Draw(ctx, statusText_, AbsoluteRect(footer_), brushes_.Get(ctx, ink),
-                theme::kCaption);
-    }
+    DrawBanner(ctx, text);
     if (editor_)
       DrawEditor(ctx, text);
   }
@@ -337,27 +361,44 @@ namespace apo
   void MainView::DrawChartHeader(ID2D1DeviceContext *ctx, Text &text)
   {
     D2D1_RECT_F header = AbsoluteRect(chartHeader_);
+    float controls = DrawPreampControls(ctx, text, header);
+    if (peakDb_ > kClipWarningDb && doc_.Current().enabled &&
+        !doc_.Current().preventClipping) {
+      std::wstring warning = std::format(L"Peaks at {:+.1f} dB", peakDb_);
+      float width = text.Measure(warning, theme::kCaption);
+      if (controls - theme::kSpaceLg - width < header.left) {
+        warning = std::format(L"{:+.1f} dB", peakDb_);
+        width = text.Measure(warning, theme::kCaption);
+      }
+      D2D1_RECT_F rect =
+          D2D1::RectF(controls - theme::kSpaceLg - width, header.top,
+                      controls - theme::kSpaceLg, header.bottom);
+      if (rect.left >= header.left) {
+        text.Draw(ctx, warning, rect, brushes_.Get(ctx, palette_.error),
+                  theme::kCaption);
+        controls = rect.left;
+      }
+    }
+
     std::wstring summary = message_;
     Color ink = palette_.secondaryLabel;
     std::optional<size_t> focus = drag_      ? std::optional(drag_->band)
                                   : hovered_ ? hovered_
                                              : selected_;
-    if (!summary.empty()) {
+    if (capture_) {
+      summary = L"Press a shortcut for " + *capture_ +
+                L". Backspace clears, Esc cancels.";
+      ink = palette_.accent;
+    } else if (!summary.empty()) {
       ink = palette_.error;
     } else if (comparing_) {
     } else if (focus && *focus < Bands().size()) {
       summary = DescribeBand(*focus, Bands()[*focus]);
       ink = palette_.label;
-    } else if (peakDb_ > kClipWarningDb && doc_.Current().enabled) {
-      summary = std::format(L"Peaks at {:+.1f} dB and may distort. Lower the "
-                            L"preamp or turn on Prevent clipping.",
-                            peakDb_);
-      ink = palette_.error;
     }
     D2D1_RECT_F line = header;
-    line.right = std::max(line.left, header.right - kPreampControlsWidth);
+    line.right = std::max(line.left, controls - theme::kSpaceLg);
     text.Draw(ctx, summary, line, brushes_.Get(ctx, ink), theme::kCaption);
-    DrawPreampControls(ctx, text, header);
   }
 
   void MainView::DrawSeparator(ID2D1DeviceContext *ctx)
@@ -387,15 +428,9 @@ namespace apo
     text.Draw(ctx, L"Bands", top, label, theme::kTitle);
     float right = title.left + kPanelWidth + kRowInset;
     float centerY = (top.top + top.bottom) * 0.5f;
-    D2D1_RECT_F tools =
-        D2D1::RectF(right - kButtonHeight, centerY - kButtonHeight * 0.5f,
-                    right, centerY + kButtonHeight * 0.5f);
-    buttons_.emplace_back(Button::BandMenu, tools);
-    if (hoveredButton_ == Button::BandMenu)
-      ctx->FillRoundedRectangle(D2D1::RoundedRect(tools, 4.0f, 4.0f),
-                                brushes_.Get(ctx, {palette_.label.rgb, 0.08f}));
-    text.Draw(ctx, kMoreGlyph, tools, label, theme::kGlyph);
-    right = tools.left - 2.0f;
+    right = DrawMenuButton(ctx, text, Button::BandMenu, 0.0f, right, centerY,
+                           L"Adjust", palette_.label) -
+            2.0f;
     float addWidth = text.Measure(L"Add band", theme::kCaption) +
                      kButtonPadding * 2.0f + 2.0f;
     D2D1_RECT_F add =

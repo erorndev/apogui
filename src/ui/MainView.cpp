@@ -29,12 +29,13 @@ namespace apo
     toolbar_ = AddChild(root);
     YGNodeStyleSetHeight(toolbar_, kToolbarHeight);
 
+    footer_ = AddChild(root);
+    YGNodeStyleSetHeight(footer_, kBannerHeight);
+    YGNodeStyleSetDisplay(footer_, YGDisplayNone);
+
     body_ = AddChild(root);
     YGNodeStyleSetFlexGrow(body_, 1.0f);
     YGNodeStyleSetGap(body_, YGGutterAll, theme::kSpaceXl * 2.0f);
-
-    footer_ = AddChild(root);
-    YGNodeStyleSetHeight(footer_, kFooterHeight);
 
     chartColumn_ = AddChild(body_);
     YGNodeStyleSetFlexGrow(chartColumn_, 1.0f);
@@ -349,6 +350,7 @@ namespace apo
       return false;
     status_ = status;
     statusText_ = std::move(text);
+    Rearrange();
     return true;
   }
 
@@ -357,7 +359,14 @@ namespace apo
     if (configWarning_ == warning)
       return false;
     configWarning_ = warning;
+    Rearrange();
     return true;
+  }
+
+  void MainView::Rearrange()
+  {
+    if (width_ > 0.0f && height_ > 0.0f)
+      Arrange(width_, height_);
   }
 
   std::optional<ViewAction> MainView::TakeAction()
@@ -370,6 +379,10 @@ namespace apo
   void MainView::Arrange(float width, float height)
   {
     YGNodeRef root = root_.get();
+    width_ = width;
+    height_ = height;
+    YGNodeStyleSetDisplay(footer_,
+                          BannerVisible() ? YGDisplayFlex : YGDisplayNone);
     stacked_ = width < kStackBelowWidth;
     YGNodeStyleSetFlexDirection(body_, stacked_ ? YGFlexDirectionColumn
                                                 : YGFlexDirectionRow);

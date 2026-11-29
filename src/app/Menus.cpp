@@ -47,6 +47,79 @@ namespace
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   }
 
+  std::optional<uint32_t> &ThemeSlot(apo::ThemeSettings &theme,
+                                     ThemeColor which)
+  {
+    return which == ThemeColor::Accent ? theme.accentRgb : theme.backgroundRgb;
+  }
+
+}
+
+void CommitTheme(HWND hwnd)
+{
+  apo::SaveSettings(SettingsPath(), g_app.settings);
+  ApplyAppearance(hwnd);
+  SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+               SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                   SWP_NOACTIVATE);
+  InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+std::optional<uint32_t> ThemeColorValue(ThemeColor which)
+{
+  return ThemeSlot(g_app.settings.theme, which);
+}
+
+void SetThemeColor(HWND hwnd, ThemeColor which, std::optional<uint32_t> rgb)
+{
+  ThemeSlot(g_app.settings.theme, which) = rgb;
+  CommitTheme(hwnd);
+}
+
+void PickThemeColor(HWND hwnd, HWND owner, ThemeColor which,
+                    const std::function<void()> &onPreview)
+{
+  bool background = which == ThemeColor::Background;
+  uint32_t current =
+      background ? g_app.palette.background.rgb : g_app.palette.accent.rgb;
+  apo::ThemeSettings saved = g_app.settings.theme;
+  auto chosen = ShowColorPicker(
+      owner, background ? L"Background color" : L"Accent color", current,
+      background, [hwnd, which, &onPreview](uint32_t rgb) {
+        ThemeSlot(g_app.settings.theme, which) = rgb;
+        PreviewAppearance(hwnd, g_app.settings.theme);
+        if (onPreview)
+          onPreview();
+      });
+  if (chosen) {
+    SetThemeColor(hwnd, which, *chosen);
+    return;
+  }
+  g_app.settings.theme = saved;
+  PreviewAppearance(hwnd, saved);
+  if (onPreview)
+    onPreview();
+}
+
+void BeginPowerHotkeyCapture()
+{
+  g_app.captureTarget = std::string();
+  g_app.view->BeginHotkeyCapture(L"turning the equalizer on or off");
+}
+
+void ToggleSpectrum(HWND hwnd)
+{
+  g_app.settings.showSpectrum = !g_app.settings.showSpectrum;
+  apo::SaveSettings(SettingsPath(), g_app.settings);
+  UpdateSpectrum(hwnd);
+}
+
+void TogglePhase(HWND hwnd)
+{
+  g_app.settings.showPhase = !g_app.settings.showPhase;
+  apo::SaveSettings(SettingsPath(), g_app.settings);
+  g_app.view->SetShowPhase(g_app.settings.showPhase);
+  InvalidateRect(hwnd, nullptr, FALSE);
 }
 
 UINT ShowMenu(HWND hwnd, HMENU menu, const D2D1_RECT_F &anchor)
@@ -57,8 +130,14 @@ UINT ShowMenu(HWND hwnd, HMENU menu, const D2D1_RECT_F &anchor)
       static_cast<LONG>((anchor.bottom + apo::theme::kTitleBarHeight) * scale)};
   ClientToScreen(hwnd, &p);
   p.y += static_cast<LONG>(4 * scale);
+  float top = apo::theme::kTitleBarHeight;
+  RECT button{static_cast<LONG>(anchor.left * scale),
+              static_cast<LONG>((anchor.top + top) * scale),
+              static_cast<LONG>(anchor.right * scale),
+              static_cast<LONG>((anchor.bottom + top) * scale)};
+  MapWindowPoints(hwnd, nullptr, reinterpret_cast<POINT *>(&button), 2);
   UINT id = apo::ShowPopupMenu(hwnd, menu, p, apo::MenuAnchor::TopLeft,
-                               g_app.palette);
+                               g_app.palette, &button);
   DestroyMenu(menu);
   return id;
 }
@@ -306,7 +385,7 @@ HMENU PluginsMenu(HWND hwnd, MenuCommands &commands)
   return menu;
 }
 
-void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor)
+void ShowEffectsMenu(HWND hwnd, const D2D1_RECT_F &anchor)
 {
   MenuCommands commands;
   HMENU menu = CreatePopupMenu();
@@ -322,40 +401,15 @@ void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor)
     pluginLabel += std::format(L"\t{}", pluginCount);
   AppendSubmenu(menu, PluginsMenu(hwnd, commands), pluginLabel);
 
-  commands.Append(
-      menu, L"Live spectrum",
-      [hwnd] {
-        g_app.settings.showSpectrum = !g_app.settings.showSpectrum;
-        apo::SaveSettings(SettingsPath(), g_app.settings);
-        UpdateSpectrum(hwnd);
-      },
-      Checked(g_app.settings.showSpectrum));
-  commands.Append(
-      menu, L"Phase response",
-      [hwnd] {
-        g_app.settings.showPhase = !g_app.settings.showPhase;
-        apo::SaveSettings(SettingsPath(), g_app.settings);
-        g_app.view->SetShowPhase(g_app.settings.showPhase);
-        InvalidateRect(hwnd, nullptr, FALSE);
-      },
-      Checked(g_app.settings.showPhase));
-  AppendSeparator(menu);
+  commands.Run(ShowMenu(hwnd, menu, anchor));
+}
 
-  bool startup = StartsWithWindows();
-  commands.Append(
-      menu, L"Start with Windows", [startup] { SetStartWithWindows(!startup); },
-      Checked(startup));
-  std::wstring power = L"On/off shortcut...";
-  if (g_app.settings.power)
-    power += L"\t" + HotkeyText(*g_app.settings.power);
-  commands.Append(menu, power, [] {
-    g_app.captureTarget = std::string();
-    g_app.view->BeginHotkeyCapture(L"turning the equalizer on or off");
-  });
-  if (!g_app.profilePath.empty())
-    commands.Append(menu, L"Import Peace presets",
-                    [hwnd] { ImportPeacePresets(hwnd); });
-  AppendSeparator(menu);
+void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor)
+{
+  MenuCommands commands;
+  HMENU menu = CreatePopupMenu();
+
+  commands.Append(menu, L"Settings...\tCtrl+,", [hwnd] { ShowSettings(hwnd); });
 
   if (g_app.downloading)
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"Downloading update...");
@@ -402,21 +456,7 @@ void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor)
   MenuCommands commands;
 
   HMENU menu = CreatePopupMenu();
-  for (const std::wstring &name : names) {
-    std::wstring label = name;
-    if (const apo::Hotkey *hotkey =
-            apo::FindPresetHotkey(g_app.settings, ToUtf8(name)))
-      label += L"\t" + HotkeyText(*hotkey);
-    commands.Append(
-        menu, label, [hwnd, name] { ApplyPreset(hwnd, name); },
-        Checked(name == current));
-  }
-  auto separate = [&] {
-    if (GetMenuItemCount(menu) > 0)
-      AppendSeparator(menu);
-  };
   if (storage) {
-    separate();
     if (hasCurrent)
       commands.Append(menu, L"Save “" + current + L"”", [hwnd, current] {
         if (!apo::SavePreset(PresetFolder(), current, g_app.view->GetProfile()))
@@ -425,25 +465,46 @@ void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor)
     commands.Append(menu, L"Save as new preset...",
                     [] { g_app.view->BeginNameEdit(false); });
   }
-  separate();
+
+  HMENU load = CreatePopupMenu();
   if (storage)
-    commands.Append(menu, L"Find my headphones...",
+    commands.Append(load, L"Find my headphones...",
                     [hwnd] { ShowHeadphonePicker(hwnd); });
-  commands.Append(menu, L"Paste from autoeq.app", [hwnd] { PasteEq(hwnd); });
-  commands.Append(menu, L"Import from file...", [hwnd] { ImportFile(hwnd); });
-  commands.Append(menu, L"Export to file...", [hwnd] { ExportFile(hwnd); });
+  commands.Append(load, L"Paste from autoeq.app", [hwnd] { PasteEq(hwnd); });
+  commands.Append(load, L"Import from file...", [hwnd] { ImportFile(hwnd); });
+  if (storage)
+    commands.Append(load, L"Import Peace presets...",
+                    [hwnd] { ImportPeacePresets(hwnd); });
+  AppendSeparator(load);
+  commands.Append(load, L"Export to file...", [hwnd] { ExportFile(hwnd); });
+  AppendSubmenu(menu, load, L"Import and export");
+
   if (hasCurrent) {
-    separate();
-    commands.Append(menu, L"Rename...",
+    HMENU manage = CreatePopupMenu();
+    commands.Append(manage, L"Rename...",
                     [] { g_app.view->BeginNameEdit(true); });
-    commands.Append(menu, L"Set keyboard shortcut...", [current] {
+    commands.Append(manage, L"Keyboard shortcut...", [current] {
       g_app.captureTarget = ToUtf8(current);
       g_app.view->BeginHotkeyCapture(current);
     });
-    commands.Append(menu, L"Create desktop shortcut",
+    commands.Append(manage, L"Create desktop shortcut",
                     [hwnd, current] { CreatePresetShortcut(hwnd, current); });
-    commands.Append(menu, L"Delete",
+    AppendSeparator(manage);
+    commands.Append(manage, L"Delete",
                     [hwnd, current] { DeleteCurrentPreset(hwnd, current); });
+    AppendSubmenu(menu, manage, L"This preset");
+  }
+
+  if (!names.empty())
+    AppendSeparator(menu);
+  for (const std::wstring &name : names) {
+    std::wstring label = name;
+    if (const apo::Hotkey *hotkey =
+            apo::FindPresetHotkey(g_app.settings, ToUtf8(name)))
+      label += L"\t" + HotkeyText(*hotkey);
+    commands.Append(
+        menu, label, [hwnd, name] { ApplyPreset(hwnd, name); },
+        Checked(name == current));
   }
 
   commands.Run(ShowMenu(hwnd, menu, anchor));
@@ -616,6 +677,9 @@ void HandleAction(HWND hwnd, const apo::ViewAction &action)
     break;
   case Kind::MoreMenu:
     ShowMoreMenu(hwnd, action.anchor);
+    break;
+  case Kind::EffectsMenu:
+    ShowEffectsMenu(hwnd, action.anchor);
     break;
   case Kind::BandMenu:
     ShowBandMenu(hwnd, action.anchor);

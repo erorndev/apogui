@@ -45,6 +45,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -160,6 +161,10 @@ void StopWatchingDevices();
 
 void ShowHeadphonePicker(HWND owner);
 void ShowAbout(HWND owner);
+std::optional<uint32_t>
+ShowColorPicker(HWND owner, const wchar_t *title, uint32_t initialRgb,
+                bool background,
+                const std::function<void(uint32_t)> &onPreview = {});
 
 void CheckForUpdate(HWND hwnd, bool manual);
 bool HasUpdate();
@@ -175,5 +180,19 @@ void ShowTrayMenu(HWND hwnd);
 void HandleAction(HWND hwnd, const apo::ViewAction &action);
 void ImportPeacePresets(HWND hwnd);
 
+enum class ThemeColor { Accent, Background };
+
+void CommitTheme(HWND hwnd);
+std::optional<uint32_t> ThemeColorValue(ThemeColor which);
+void SetThemeColor(HWND hwnd, ThemeColor which, std::optional<uint32_t> rgb);
+void PickThemeColor(HWND hwnd, HWND owner, ThemeColor which,
+                    const std::function<void()> &onPreview);
+void ShowSettings(HWND owner);
+void BeginPowerHotkeyCapture();
+void ToggleSpectrum(HWND hwnd);
+void TogglePhase(HWND hwnd);
+
+void ApplyAppearance(HWND hwnd);
+void PreviewAppearance(HWND hwnd, const apo::ThemeSettings &theme);
 float ToDips(int pixels);
 float ViewY(int pixels);

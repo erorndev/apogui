@@ -21,6 +21,11 @@ namespace apo
 
   }
 
+  ryml::Tree ParseYaml(std::string_view text)
+  {
+    return ryml::parse_in_arena(ryml::csubstr(text.data(), text.size()));
+  }
+
   std::optional<std::string> ReadString(ryml::ConstNodeRef node)
   {
     if (!node.readable() || !node.has_val())

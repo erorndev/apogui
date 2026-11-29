@@ -29,6 +29,7 @@ namespace apo
       Rename,
       FixConfig,
       MoreMenu,
+      EffectsMenu,
       BandMenu,
       HotkeySet,
       HotkeyClear
@@ -126,7 +127,8 @@ namespace apo
       Delay,
       Mute,
       Invert,
-      BandMenu
+      BandMenu,
+      Effects
     };
 
     std::optional<size_t> HitTest(float x, float y) const;
@@ -159,8 +161,12 @@ namespace apo
                          float x, float right, float centerY,
                          std::wstring_view label, Color ink, float minX = 0.0f);
     void DrawToolbar(ID2D1DeviceContext *ctx, Text &text);
-    void DrawPreampControls(ID2D1DeviceContext *ctx, Text &text,
-                            const D2D1_RECT_F &header);
+    std::wstring EffectsText() const;
+    bool BannerVisible() const;
+    void DrawBanner(ID2D1DeviceContext *ctx, Text &text);
+    void Rearrange();
+    float DrawPreampControls(ID2D1DeviceContext *ctx, Text &text,
+                             const D2D1_RECT_F &header);
     std::optional<Field> FieldAt(size_t row, float x) const;
     D2D1_RECT_F EditorRect() const;
     void BeginEdit(size_t band, Field field);
@@ -184,6 +190,8 @@ namespace apo
     std::wstring message_;
     Palette palette_ = theme::kDark;
     bool stacked_ = false;
+    float width_ = 0.0f;
+    float height_ = 0.0f;
     bool edited_ = false;
     bool configWarning_ = false;
     std::optional<std::wstring> capture_;

@@ -35,7 +35,7 @@ namespace apo
     constexpr float kButtonPadding = 8.0f;
     constexpr float kChevronWidth = 16.0f;
     constexpr float kToolbarHeight = 32.0f;
-    constexpr float kFooterHeight = 16.0f;
+    constexpr float kBannerHeight = 28.0f;
     constexpr float kCheckboxSize = 14.0f;
     constexpr float kSwitchWidth = 32.0f;
     constexpr float kSwitchHeight = 16.0f;

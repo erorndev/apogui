@@ -62,6 +62,26 @@ bool WriteApoFile()
                           active, g_app.generic.enabled && !g_app.comparing));
 }
 
+void PreviewAppearance(HWND hwnd, const apo::ThemeSettings &theme)
+{
+  apo::ThemeChoice choice = apo::ChooseTheme(theme, apo::SystemPrefersDark(),
+                                             apo::ReadSystemAccents());
+  g_app.palette = apo::BuildPalette(choice);
+  g_app.view->SetPalette(g_app.palette);
+  g_app.renderer.SetBackground(g_app.palette.background.rgb);
+  InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+void ApplyAppearance(HWND hwnd)
+{
+  apo::ThemeChoice choice = apo::ChooseTheme(
+      g_app.settings.theme, apo::SystemPrefersDark(), apo::ReadSystemAccents());
+  g_app.palette = apo::BuildPalette(choice);
+  apo::ApplyWindowAppearance(hwnd, g_app.palette);
+  g_app.view->SetPalette(g_app.palette);
+  g_app.renderer.SetBackground(g_app.palette.background.rgb);
+}
+
 void SaveNow()
 {
   if (g_app.profilePath.empty())

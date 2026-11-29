@@ -8,14 +8,6 @@ float ToDips(int pixels) { return pixels * 96.0f / g_app.renderer.Dpi(); }
 
 float ViewY(int pixels) { return ToDips(pixels) - apo::theme::kTitleBarHeight; }
 
-void ApplyAppearance(HWND hwnd)
-{
-  g_app.palette = apo::SystemPalette();
-  g_app.view->SetPalette(g_app.palette);
-  apo::ApplyWindowAppearance(hwnd, g_app.palette);
-  g_app.renderer.SetBackground(g_app.palette.background.rgb);
-}
-
 int ResizeBorder(HWND hwnd)
 {
   UINT dpi = GetDpiForWindow(hwnd);
@@ -111,10 +103,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     FollowDefaultDevice();
     RefreshPresets();
     CheckConfig(hwnd);
+    g_app.settings = apo::LoadSettings(SettingsPath());
     ApplyAppearance(hwnd);
     g_app.taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     AddTray(hwnd);
-    g_app.settings = apo::LoadSettings(SettingsPath());
     g_app.view->SetShowPhase(g_app.settings.showPhase);
     RegisterHotkeys(hwnd);
     if (!g_app.presetArg.empty() && !g_app.profilePath.empty()) {
@@ -254,6 +246,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
     if (msg == WM_SYSKEYDOWN)
       break;
+    if (wp == VK_OEM_COMMA && !g_app.view->Editing() &&
+        GetKeyState(VK_CONTROL) < 0) {
+      ShowSettings(hwnd);
+      return 0;
+    }
     if (wp == 'B' && !g_app.view->Editing() && GetKeyState(VK_CONTROL) >= 0) {
       if (!(lp & (1 << 30)))
         SetComparing(hwnd, true);

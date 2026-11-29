@@ -10,6 +10,7 @@ add_executable(apo_core_tests
   PeaceImportTests.cpp
   PresetsTests.cpp
   SettingsTests.cpp
+  ThemeRulesTests.cpp
   SpectrumTests.cpp
   ProfileTests.cpp
   ToneTests.cpp
