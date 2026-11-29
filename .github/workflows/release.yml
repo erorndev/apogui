@@ -12,6 +12,8 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      SCCACHE_GHA_ENABLED: "true"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,8 +21,10 @@ jobs:
 
       - uses: ilammy/msvc-dev-cmd@v1
 
+      - uses: mozilla-actions/sccache-action@v0.0.9
+
       - name: configure
-        run: cmake --preset release
+        run: cmake --preset release -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
       - name: build
         run: cmake --build --preset release
