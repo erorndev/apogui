@@ -57,12 +57,28 @@ std::wstring HotkeyText(const apo::Hotkey &hotkey)
   return text + KeyName(hotkey.key);
 }
 
+namespace
+{
+
+  void UnregisterHotkeys(HWND hwnd)
+  {
+    UnregisterHotKey(hwnd, kPowerHotkeyId);
+    for (int i = 0; i < g_app.registeredPresetHotkeys; ++i)
+      UnregisterHotKey(hwnd, kFirstPresetHotkeyId + i);
+    g_app.registeredPresetHotkeys = 0;
+  }
+
+}
+
 std::vector<std::wstring> RegisterHotkeys(HWND hwnd)
 {
-  UnregisterHotKey(hwnd, kPowerHotkeyId);
-  for (int i = 0; i < g_app.registeredPresetHotkeys; ++i)
-    UnregisterHotKey(hwnd, kFirstPresetHotkeyId + i);
-  g_app.registeredPresetHotkeys = 0;
+  UnregisterHotkeys(hwnd);
+  g_app.hotkeyWindow = hwnd;
+  if (g_app.view && g_app.view->CapturingHotkey()) {
+    g_app.hotkeysSuspended = true;
+    return {};
+  }
+  g_app.hotkeysSuspended = false;
 
   std::vector<std::wstring> failed;
   auto add = [&](int id, const apo::Hotkey &hotkey) {
@@ -74,6 +90,22 @@ std::vector<std::wstring> RegisterHotkeys(HWND hwnd)
   for (const apo::Hotkey &hotkey : g_app.settings.presets)
     add(kFirstPresetHotkeyId + g_app.registeredPresetHotkeys++, hotkey);
   return failed;
+}
+
+void SyncHotkeyCapture()
+{
+  HWND hwnd = g_app.hotkeyWindow;
+  if (!hwnd || !g_app.view)
+    return;
+  bool capturing = g_app.view->CapturingHotkey();
+  if (capturing == g_app.hotkeysSuspended)
+    return;
+  if (capturing) {
+    UnregisterHotkeys(hwnd);
+    g_app.hotkeysSuspended = true;
+  } else {
+    RegisterHotkeys(hwnd);
+  }
 }
 
 void SaveSettingsAndHotkeys(HWND hwnd)

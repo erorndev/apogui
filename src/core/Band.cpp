@@ -2,6 +2,9 @@
 
 #include "core/StringUtil.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace apo
 {
 
@@ -41,6 +44,18 @@ namespace apo
   {
     return type == Band::Type::Peaking || type == Band::Type::LowShelf ||
            type == Band::Type::HighShelf;
+  }
+
+  bool SanitizeBand(Band &band)
+  {
+    if (!std::isfinite(band.frequencyHz) || !std::isfinite(band.gainDb) ||
+        !std::isfinite(band.q))
+      return false;
+    band.frequencyHz =
+        std::clamp(band.frequencyHz, kBandMinFrequencyHz, kBandMaxFrequencyHz);
+    band.gainDb = std::clamp(band.gainDb, kBandMinGainDb, kBandMaxGainDb);
+    band.q = std::clamp(band.q, kBandMinQ, kBandMaxQ);
+    return true;
   }
 
 }

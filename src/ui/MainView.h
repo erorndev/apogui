@@ -99,6 +99,7 @@ namespace apo
       float startY;
       double startHz;
       double startGain;
+      double rangeDb;
       bool moved = false;
     };
 
@@ -136,13 +137,18 @@ namespace apo
     std::optional<D2D1_RECT_F> ButtonRect(Button button) const;
     void Checkpoint();
     void StructureChanged();
+    void CancelInteraction();
+    void EndDrag();
     bool Undo();
     bool Redo();
     void AddBand(double frequencyHz);
     void RemoveSelected();
     void CycleType(size_t band);
     void ReplaceEqualizer(Profile next);
-    void RebuildRows();
+    D2D1_RECT_F RowRect(size_t row) const;
+    D2D1_RECT_F ListClip() const;
+    float MaxListScroll() const;
+    bool RowVisible(size_t row) const;
     void Refresh();
     void UpdateCurve();
     std::vector<Band> &Bands();
@@ -216,7 +222,9 @@ namespace apo
     YGNodeRef panel_ = nullptr;
     YGNodeRef panelTitle_ = nullptr;
     YGNodeRef tableHeader_ = nullptr;
-    std::vector<YGNodeRef> rows_;
+    YGNodeRef list_ = nullptr;
+    float listScroll_ = 0.0f;
+    std::optional<size_t> reveal_;
   };
 
 }

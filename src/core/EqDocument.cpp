@@ -112,25 +112,22 @@ namespace apo
       undo_.pop_back();
   }
 
-  bool EqDocument::Undo()
+  bool EqDocument::Step(std::vector<Profile> &from, std::vector<Profile> &to)
   {
-    if (undo_.empty())
+    if (from.empty())
       return false;
-    redo_.push_back(std::move(profile_));
-    profile_ = std::move(undo_.back());
-    undo_.pop_back();
+    Profile next = std::move(from.back());
+    from.pop_back();
+    next.enabled = profile_.enabled;
+    next.device = profile_.device;
+    to.push_back(std::move(profile_));
+    profile_ = std::move(next);
     return true;
   }
 
-  bool EqDocument::Redo()
-  {
-    if (redo_.empty())
-      return false;
-    undo_.push_back(std::move(profile_));
-    profile_ = std::move(redo_.back());
-    redo_.pop_back();
-    return true;
-  }
+  bool EqDocument::Undo() { return Step(undo_, redo_); }
+
+  bool EqDocument::Redo() { return Step(redo_, undo_); }
 
   void EqDocument::Reset(Profile profile)
   {
@@ -228,6 +225,7 @@ namespace apo
   {
     Checkpoint();
     next.device = profile_.device;
+    next.enabled = profile_.enabled;
     next.crossfeed = profile_.crossfeed;
     next.plugins = profile_.plugins;
     profile_ = std::move(next);

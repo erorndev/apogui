@@ -35,8 +35,10 @@ namespace apo
           return i;
       }
     }
-    for (size_t i = 0; i < rows_.size(); ++i) {
-      if (Contains(RowHighlight(AbsoluteRect(rows_[i])), x, y))
+    if (!Contains(ListClip(), x, y))
+      return std::nullopt;
+    for (size_t i = 0; i < Bands().size(); ++i) {
+      if (Contains(RowHighlight(RowRect(i)), x, y))
         return i;
     }
     return std::nullopt;
@@ -44,18 +46,24 @@ namespace apo
 
   bool MainView::OnMouseMove(float x, float y)
   {
+    if (drag_ && drag_->band >= Bands().size())
+      EndDrag();
     if (drag_) {
       Band &band = Bands()[drag_->band];
-      CurvePlot plot = CurvePlot::For(AbsoluteRect(curve_), rangeDb_);
+      CurvePlot plot = CurvePlot::For(AbsoluteRect(curve_), drag_->rangeDb);
       band.frequencyHz =
           std::clamp(plot.HzAt(plot.X(drag_->startHz) + (x - drag_->startX)),
                      kCurveMinHz, kCurveMaxHz);
+      double gain = drag_->startGain - (y - drag_->startY) * plot.DbPerPixel();
       if (HasGain(band.type))
-        band.gainDb = std::clamp(drag_->startGain -
-                                     (y - drag_->startY) * plot.DbPerPixel(),
-                                 kMinGainDb, kMaxGainDb);
+        band.gainDb = std::clamp(gain, kMinGainDb, kMaxGainDb);
       drag_->moved = true;
       Changed(drag_->band);
+      if (rangeDb_ != drag_->rangeDb) {
+        drag_->startY = y;
+        drag_->startGain = gain;
+        drag_->rangeDb = rangeDb_;
+      }
       return true;
     }
 
@@ -71,7 +79,9 @@ namespace apo
   bool MainView::OnMouseDown(float x, float y)
   {
     if (editor_) {
-      if (Contains(EditorRect(), x, y)) {
+      bool rowField = editor_->field <= Field::Q;
+      if (Contains(EditorRect(), x, y) &&
+          (!rowField || Contains(ListClip(), x, y))) {
         editor_->replaceAll = false;
         return true;
       }
@@ -92,7 +102,7 @@ namespace apo
     if (plot.Valid() && Contains(AbsoluteRect(curve_), x, y)) {
       const Band &band = Bands()[*hit];
       Checkpoint();
-      drag_ = Drag{*hit, x, y, band.frequencyHz, band.gainDb};
+      drag_ = Drag{*hit, x, y, band.frequencyHz, band.gainDb, rangeDb_};
     }
     return true;
   }
@@ -180,15 +190,23 @@ namespace apo
   {
     if (!drag_)
       return false;
-    if (!drag_->moved)
-      doc_.DropCheckpoint();
-    drag_.reset();
+    EndDrag();
     UpdateCurve();
     return true;
   }
 
   bool MainView::OnWheel(float x, float y, float notches)
   {
+    if (MaxListScroll() > 0.0f && Contains(ListClip(), x, y)) {
+      float scroll =
+          std::clamp(listScroll_ - notches * kWheelScrollRows * kRowHeight,
+                     0.0f, MaxListScroll());
+      if (scroll == listScroll_)
+        return false;
+      listScroll_ = scroll;
+      hovered_ = HitTest(x, y);
+      return true;
+    }
     std::optional<size_t> target = HitTest(x, y);
     if (!target)
       target = selected_;
@@ -235,6 +253,7 @@ namespace apo
         selected_ = shift ? count - 1 : 0;
       else
         selected_ = (*selected_ + (shift ? count - 1 : 1)) % count;
+      reveal_ = selected_;
       return true;
     }
     if (key == VK_ESCAPE) {
@@ -279,19 +298,22 @@ namespace apo
       return false;
     }
     doc_.Checkpoint(std::move(before));
+    reveal_ = selected_;
     Changed(*selected_);
     return true;
   }
 
   bool MainView::OnDoubleClick(float x, float y)
   {
-    drag_.reset();
+    if (ButtonAt(x, y))
+      return OnMouseDown(x, y);
+    EndDrag();
     bool inCurve = Contains(AbsoluteRect(curve_), x, y);
     std::optional<size_t> hit = HitTest(x, y);
     if (!hit) {
       CurvePlot plot = CurvePlot::For(AbsoluteRect(curve_), rangeDb_);
       if (!inCurve || !plot.Valid() || !Contains(plot.area, x, y))
-        return false;
+        return OnMouseDown(x, y);
       AddBand(std::clamp(plot.HzAt(x), kCurveMinHz, kCurveMaxHz));
       return true;
     }
@@ -299,14 +321,14 @@ namespace apo
       BeginEdit(*hit, Field::Frequency);
       return true;
     }
-    D2D1_RECT_F type = Cell(AbsoluteRect(rows_[*hit]), kTypeColumn);
+    D2D1_RECT_F type = Cell(RowRect(*hit), kTypeColumn);
     if (x >= type.left && x < type.right) {
       CycleType(*hit);
       return true;
     }
     std::optional<Field> field = FieldAt(*hit, x);
     if (!field)
-      return false;
+      return OnMouseDown(x, y);
     BeginEdit(*hit, *field);
     return true;
   }

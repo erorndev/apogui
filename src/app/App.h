@@ -64,6 +64,8 @@ inline constexpr UINT kSaveDelayMs = 300;
 inline constexpr UINT_PTR kSpectrumTimer = 2;
 inline constexpr UINT kSpectrumIntervalMs = 33;
 inline constexpr UINT kSpectrumIdleIntervalMs = 250;
+inline constexpr UINT_PTR kDevicesTimer = 3;
+inline constexpr UINT kDevicesDelayMs = 250;
 inline constexpr size_t kSpectrumBands = 160;
 inline constexpr UINT kDevicesChanged = WM_APP + 3;
 inline constexpr UINT kUpdateChecked = WM_APP + 4;
@@ -83,7 +85,8 @@ struct UpdateResult {
 enum class PluginAction { Settings, Toggle, MoveUp, MoveDown, Remove };
 
 struct PluginEdit {
-  int index;
+  std::string device;
+  std::optional<apo::VstPlugin> original;
   int exitCode;
   std::filesystem::path state;
 };
@@ -110,6 +113,8 @@ struct AppState {
   bool quitting = false;
   std::optional<std::string> captureTarget;
   int registeredPresetHotkeys = 0;
+  HWND hotkeyWindow = nullptr;
+  bool hotkeysSuspended = false;
 
   std::unique_ptr<apo::LoopbackCapture> capture;
   bool spectrumIdle = false;
@@ -117,6 +122,8 @@ struct AppState {
   std::optional<apo::Release> update;
   bool downloading = false;
   bool editingPlugin = false;
+  HANDLE pluginProcess = nullptr;
+  std::filesystem::path pluginState;
 };
 
 extern AppState g_app;
@@ -151,6 +158,7 @@ void ShowWindowFromTray(HWND hwnd);
 
 std::wstring HotkeyText(const apo::Hotkey &hotkey);
 std::vector<std::wstring> RegisterHotkeys(HWND hwnd);
+void SyncHotkeyCapture();
 void SaveSettingsAndHotkeys(HWND hwnd);
 void UpdateSpectrum(HWND hwnd);
 bool StartsWithWindows();
@@ -174,6 +182,7 @@ void FinishUpdate(HWND hwnd, const std::wstring &error);
 void AddPlugin(HWND hwnd);
 void ApplyPluginAction(HWND hwnd, size_t index, PluginAction action);
 void FinishPluginEdit(HWND hwnd, const PluginEdit &edit);
+void ClosePluginEditor();
 
 UINT ShowMenu(HWND hwnd, HMENU menu, const D2D1_RECT_F &anchor);
 void ShowTrayMenu(HWND hwnd);

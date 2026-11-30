@@ -81,7 +81,8 @@ namespace apo
             !read("Q", "", band.q, hasQ))
           return std::nullopt;
       }
-      if (!hasFc || !hasQ || hasGain != HasGain(band.type))
+      if (!hasFc || !hasQ || hasGain != HasGain(band.type) ||
+          !SanitizeBand(band))
         return std::nullopt;
       return band;
     }

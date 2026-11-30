@@ -103,3 +103,19 @@ TEST_CASE("Notch, band pass and all pass filters round-trip")
           apo::Band::Type::AllPass);
   REQUIRE(apo::SerializeConfig(config).starts_with(text));
 }
+
+TEST_CASE("Out-of-range filter values are clamped on parse")
+{
+  ApoConfig config =
+      apo::ParseConfig("Filter 1: ON PK Fc 0 Hz Gain 90 dB Q 0\r\n"
+                       "Filter 2: ON PK Fc 50000 Hz Gain -90 dB Q 500\r\n");
+  REQUIRE(config.entries.size() == 2);
+  const Band &low = std::get<Band>(config.entries[0]);
+  REQUIRE(low.frequencyHz == apo::kBandMinFrequencyHz);
+  REQUIRE(low.gainDb == apo::kBandMaxGainDb);
+  REQUIRE(low.q == apo::kBandMinQ);
+  const Band &high = std::get<Band>(config.entries[1]);
+  REQUIRE(high.frequencyHz == apo::kBandMaxFrequencyHz);
+  REQUIRE(high.gainDb == apo::kBandMinGainDb);
+  REQUIRE(high.q == apo::kBandMaxQ);
+}

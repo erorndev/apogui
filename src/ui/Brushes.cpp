@@ -5,6 +5,10 @@ namespace apo
 
   ID2D1SolidColorBrush *Brushes::Get(ID2D1DeviceContext *ctx, Color color)
   {
+    if (context_.Get() != ctx) {
+      cache_.clear();
+      context_ = ctx;
+    }
     auto key = std::make_pair(color.rgb, color.alpha);
     auto it = cache_.find(key);
     if (it != cache_.end())

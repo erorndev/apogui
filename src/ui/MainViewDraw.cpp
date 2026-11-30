@@ -11,10 +11,44 @@
 #include <cmath>
 #include <format>
 #include <string>
+#include <vector>
 
 namespace apo
 {
   using namespace mainview;
+
+  namespace
+  {
+    std::vector<float> ShareWidth(const std::vector<float> &natural,
+                                  const std::vector<float> &minimum,
+                                  float available)
+    {
+      auto fitted = [&](float cap) {
+        std::vector<float> widths;
+        for (size_t i = 0; i < natural.size(); ++i)
+          widths.push_back(std::min(natural[i], std::max(minimum[i], cap)));
+        return widths;
+      };
+      auto total = [](const std::vector<float> &widths) {
+        float sum = 0.0f;
+        for (float width : widths)
+          sum += width;
+        return sum;
+      };
+      if (total(natural) <= available)
+        return natural;
+      float low = 0.0f;
+      float high = *std::max_element(natural.begin(), natural.end());
+      for (int step = 0; step < 32; ++step) {
+        float mid = (low + high) * 0.5f;
+        if (total(fitted(mid)) <= available)
+          low = mid;
+        else
+          high = mid;
+      }
+      return fitted(low);
+    }
+  }
 
   float MainView::DrawCheckbox(ID2D1DeviceContext *ctx, Text &text,
                                Button button, float x, float centerY,
@@ -114,7 +148,7 @@ namespace apo
                                  float centerY, std::wstring_view label,
                                  Color ink, float minX)
   {
-    float chrome = kChevronWidth + kButtonPadding * 2.0f + 2.0f;
+    float chrome = kMenuButtonChrome;
     std::wstring shown(label);
     if (right > 0.0f && minX > 0.0f) {
       float available = right - minX - chrome;
@@ -129,7 +163,7 @@ namespace apo
       }
     }
     if (right <= 0.0f && minX > 0.0f) {
-      float available = minX - x - chrome;
+      float available = minX - x - chrome + kFitTolerance;
       std::wstring base(label);
       while (base.size() > 1 && text.Measure(shown, theme::kBody) > available) {
         base.pop_back();
@@ -209,24 +243,59 @@ namespace apo
               brushes_.Get(ctx, palette_.label), theme::kCaption);
 
     float limit = power.left - theme::kSpaceLg;
-    std::wstring preset = PresetName();
     float x = bar.left - kButtonPadding;
+    struct Item {
+      Button button;
+      std::wstring label;
+      Color ink;
+    };
+    std::vector<Item> items;
     if (editor_ && editor_->field == Field::Name) {
       x = EditorRect().right + theme::kSpaceSm;
     } else {
-      DrawMenuButton(ctx, text, Button::Preset, x, 0.0f, centerY,
-                     preset.empty() ? L"No preset" : preset,
-                     preset.empty() ? palette_.secondaryLabel : palette_.label,
-                     limit);
-      if (auto rect = ButtonRect(Button::Preset))
+      std::wstring preset = PresetName();
+      bool none = preset.empty();
+      items.push_back({Button::Preset, none ? L"No preset" : preset,
+                       none ? palette_.secondaryLabel : palette_.label});
+    }
+    items.push_back(
+        {Button::Device, DeviceText(doc_.Current().device), palette_.label});
+    items.push_back(
+        {Button::Channel, ChannelText(doc_.Channel()), palette_.label});
+
+    std::vector<float> natural;
+    std::vector<float> minimum;
+    for (const Item &item : items) {
+      float full = text.Measure(item.label, theme::kBody) + kMenuButtonChrome;
+      float shortest =
+          item.label.size() > 1
+              ? text.Measure(item.label.substr(0, 1) + L"…", theme::kBody) +
+                    kMenuButtonChrome
+              : full;
+      natural.push_back(full);
+      minimum.push_back(std::min(full, shortest));
+    }
+    auto required = [&] {
+      float sum = static_cast<float>(items.size() - 1) * theme::kSpaceSm;
+      for (float width : minimum)
+        sum += width;
+      return sum;
+    };
+    while (!items.empty() && required() > limit - x) {
+      items.pop_back();
+      natural.pop_back();
+      minimum.pop_back();
+    }
+    if (items.empty())
+      return;
+    float gaps = static_cast<float>(items.size() - 1) * theme::kSpaceSm;
+    std::vector<float> widths = ShareWidth(natural, minimum, limit - x - gaps);
+    for (size_t i = 0; i < items.size(); ++i) {
+      DrawMenuButton(ctx, text, items[i].button, x, 0.0f, centerY,
+                     items[i].label, items[i].ink, x + widths[i]);
+      if (auto rect = ButtonRect(items[i].button))
         x = rect->right + theme::kSpaceSm;
     }
-    DrawMenuButton(ctx, text, Button::Device, x, 0.0f, centerY,
-                   DeviceText(doc_.Current().device), palette_.label, limit);
-    if (auto rect = ButtonRect(Button::Device))
-      x = rect->right + theme::kSpaceSm;
-    DrawMenuButton(ctx, text, Button::Channel, x, 0.0f, centerY,
-                   ChannelText(doc_.Channel()), palette_.label, limit);
   }
 
   std::wstring MainView::EffectsText() const
@@ -464,7 +533,7 @@ namespace apo
                   D2D1::Point2F(head.right, head.bottom - 0.5f),
                   brushes_.Get(ctx, palette_.separator));
 
-    if (rows_.empty()) {
+    if (Bands().empty()) {
       D2D1_RECT_F empty = head;
       empty.top = head.bottom;
       empty.bottom = empty.top + kRowHeight;
@@ -473,9 +542,13 @@ namespace apo
       return;
     }
 
-    for (size_t i = 0; i < rows_.size(); ++i) {
+    D2D1_RECT_F clip = ListClip();
+    ctx->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
+    for (size_t i = 0; i < Bands().size(); ++i) {
       const Band &band = Bands()[i];
-      D2D1_RECT_F row = AbsoluteRect(rows_[i]);
+      D2D1_RECT_F row = RowRect(i);
+      if (row.bottom <= clip.top || row.top >= clip.bottom)
+        continue;
       ID2D1SolidColorBrush *ink = band.enabled ? label : secondary;
 
       if (selected_ == i || hovered_ == i) {
@@ -522,6 +595,11 @@ namespace apo
         text.Draw(ctx, L"Off", Cell(row, kStateColumn), secondary,
                   theme::kCaptionRight);
     }
+    ctx->PopAxisAlignedClip();
+    if (listScroll_ < MaxListScroll())
+      ctx->DrawLine(D2D1::Point2F(head.left, clip.bottom - 0.5f),
+                    D2D1::Point2F(head.right, clip.bottom - 0.5f),
+                    brushes_.Get(ctx, palette_.separator));
   }
 
 }

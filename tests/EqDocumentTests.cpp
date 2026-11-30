@@ -80,3 +80,27 @@ TEST_CASE("Unchanged settings don't add undo steps")
   REQUIRE(doc.SetCrossfeed(1));
   REQUIRE(doc.Undo());
 }
+
+TEST_CASE("Undo, redo and replacing the equalizer keep on/off and device")
+{
+  apo::Profile profile;
+  profile.device = "Speakers";
+  EqDocument doc{profile};
+  doc.AddBand(1000.0);
+  REQUIRE(doc.SetEnabled(false));
+  doc.Current().device = "Headphones";
+  REQUIRE(doc.Undo());
+  REQUIRE(doc.Bands().empty());
+  REQUIRE_FALSE(doc.Current().enabled);
+  REQUIRE(doc.Current().device == "Headphones");
+  REQUIRE(doc.SetEnabled(true));
+  REQUIRE(doc.Redo());
+  REQUIRE(doc.Bands().size() == 1);
+  REQUIRE(doc.Current().enabled);
+
+  REQUIRE(doc.SetEnabled(false));
+  apo::Profile next;
+  next.bands.push_back(Band{});
+  doc.ReplaceEqualizer(next);
+  REQUIRE_FALSE(doc.Current().enabled);
+}

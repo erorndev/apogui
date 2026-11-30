@@ -18,7 +18,7 @@ namespace apo
 
   std::optional<MainView::Field> MainView::FieldAt(size_t row, float x) const
   {
-    D2D1_RECT_F rect = AbsoluteRect(rows_[row]);
+    D2D1_RECT_F rect = RowRect(row);
     for (int f = 0; f < 3; ++f) {
       D2D1_RECT_F field = FieldRect(rect, kFieldColumns[f]);
       if (x >= field.left && x < field.right)
@@ -43,7 +43,7 @@ namespace apo
                          centerY + kButtonHeight * 0.5f);
     }
     default:
-      return FieldRect(AbsoluteRect(rows_[editor_->band]),
+      return FieldRect(RowRect(editor_->band),
                        kFieldColumns[static_cast<int>(editor_->field)]);
     }
   }
@@ -71,6 +71,7 @@ namespace apo
                                              : b.q;
     editor_ = Editor{band, field, std::format(L"{}", value)};
     selected_ = band;
+    reveal_ = band;
   }
 
   bool MainView::CommitEdit()
@@ -235,6 +236,9 @@ namespace apo
     D2D1_RECT_F field = EditorRect();
     bool invalid = !editor_->error.empty();
     bool name = editor_->field == Field::Name;
+    bool rowField = editor_->field <= Field::Q;
+    if (rowField)
+      ctx->PushAxisAlignedClip(ListClip(), D2D1_ANTIALIAS_MODE_ALIASED);
 
     ctx->FillRectangle(field, brushes_.Get(ctx, palette_.background));
     ctx->FillRoundedRectangle(D2D1::RoundedRect(field, 4.0f, 4.0f),
@@ -264,8 +268,10 @@ namespace apo
       ctx->DrawLine(D2D1::Point2F(textRight + 1.0f, inner.top + 5.0f),
                     D2D1::Point2F(textRight + 1.0f, inner.bottom - 5.0f),
                     brushes_.Get(ctx, palette_.label), 1.0f);
+    if (rowField)
+      ctx->PopAxisAlignedClip();
 
-    if (invalid) {
+    if (invalid && (!rowField || RowVisible(editor_->band))) {
       float messageWidth =
           text.Measure(editor_->error, theme::kCaption) + kRowInset * 2.0f;
       bool leftAligned = name || editor_->field == Field::Delay;
@@ -274,8 +280,8 @@ namespace apo
                       field.bottom + 2.0f,
                       leftAligned ? field.left + messageWidth : field.right,
                       field.bottom + 2.0f + kRowHeight * 0.75f);
-      if (editor_->field <= Field::Q) {
-        D2D1_RECT_F row = AbsoluteRect(rows_[editor_->band]);
+      if (rowField) {
+        D2D1_RECT_F row = RowRect(editor_->band);
         message =
             D2D1::RectF(row.left - kRowInset, row.bottom, row.right + kRowInset,
                         row.bottom + kRowHeight * 0.75f);

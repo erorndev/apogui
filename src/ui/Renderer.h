@@ -6,6 +6,8 @@
 #include <windows.h>
 #include <wrl/client.h>
 
+#include <optional>
+
 namespace apo
 {
 
@@ -18,15 +20,24 @@ namespace apo
     void SetBackground(unsigned int rgb);
     float Dpi() const { return dpi_; }
 
+    bool Ready() const;
+    bool Recreate();
+    unsigned int Generation() const { return generation_; }
+
     void BeginFrame();
-    void EndFrame();
+    bool EndFrame();
 
     ID2D1DeviceContext *Context() const { return d2dContext_.Get(); }
 
   private:
+    bool CreateDeviceResources();
     bool CreateTargetBitmap();
+    static bool IsDeviceLost(HRESULT hr);
 
+    HWND hwnd_ = nullptr;
     float dpi_ = 96.0f;
+    unsigned int generation_ = 0;
+    std::optional<unsigned int> background_;
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;

@@ -24,6 +24,9 @@ namespace apo
     constexpr float kRowHeight = 32.0f;
     constexpr float kRowInset = 6.0f;
     constexpr float kMinCurveHeight = 220.0f;
+    constexpr float kMinStackedCurveHeight = 140.0f;
+    constexpr size_t kMinStackedRows = 3;
+    constexpr float kWheelScrollRows = 3.0f;
     constexpr float kBadgeRadius = 8.0f;
     constexpr float kMarkerHitRadius = 12.0f;
 
@@ -34,6 +37,9 @@ namespace apo
     constexpr float kButtonHeight = 24.0f;
     constexpr float kButtonPadding = 8.0f;
     constexpr float kChevronWidth = 16.0f;
+    constexpr float kFitTolerance = 0.01f;
+    constexpr float kMenuButtonChrome =
+        kChevronWidth + kButtonPadding * 2.0f + 2.0f;
     constexpr float kToolbarHeight = 32.0f;
     constexpr float kBannerHeight = 28.0f;
     constexpr float kCheckboxSize = 14.0f;

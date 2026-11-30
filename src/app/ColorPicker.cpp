@@ -516,6 +516,8 @@ ShowColorPicker(HWND owner, const wchar_t *title, uint32_t initialRgb,
 
   MSG msg{};
   while (!p.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    if (apo::SelectAllInEdit(msg))
+      continue;
     if (IsDialogMessageW(p.window, &msg))
       continue;
     TranslateMessage(&msg);

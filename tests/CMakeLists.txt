@@ -12,6 +12,7 @@ add_executable(apo_core_tests
   SettingsTests.cpp
   ThemeRulesTests.cpp
   SpectrumTests.cpp
+  TextFileTests.cpp
   ProfileTests.cpp
   ToneTests.cpp
   UpdateTests.cpp

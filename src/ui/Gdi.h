@@ -19,6 +19,8 @@ namespace apo
   HFONT CreateUiFont(int pixelHeight);
   HFONT CreateFaceFont(const wchar_t *face, int pixelHeight);
 
+  bool SelectAllInEdit(const MSG &msg);
+
   class OffscreenDc
   {
   public:

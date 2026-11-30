@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <cmath>
 #include <system_error>
 
 namespace apo
@@ -54,7 +55,7 @@ namespace apo
     std::optional<HeadphoneEq> ParseFilters(std::string_view line)
     {
       HeadphoneEq eq;
-      if (!ReadTagged(line, 'A', eq.preampDb))
+      if (!ReadTagged(line, 'A', eq.preampDb) || !std::isfinite(eq.preampDb))
         return std::nullopt;
       while (!line.empty()) {
         auto type = CompressedType(line.front());
@@ -65,7 +66,7 @@ namespace apo
         band.type = *type;
         if (!ReadNumber(line, band.frequencyHz) ||
             !ReadTagged(line, 'G', band.gainDb) ||
-            !ReadTagged(line, 'Q', band.q))
+            !ReadTagged(line, 'Q', band.q) || !SanitizeBand(band))
           return std::nullopt;
         eq.bands.push_back(band);
       }
@@ -147,8 +148,8 @@ namespace apo
     std::vector<std::filesystem::path> files;
     std::error_code ec;
     for (const auto &entry : std::filesystem::directory_iterator(dir, ec)) {
-      std::string name = entry.path().filename().string();
-      if (name.starts_with("AutoEQCompressed") && name.ends_with(".txt"))
+      std::wstring name = entry.path().filename().wstring();
+      if (name.starts_with(L"AutoEQCompressed") && name.ends_with(L".txt"))
         files.push_back(entry.path());
     }
     std::ranges::sort(files);
@@ -157,8 +158,10 @@ namespace apo
 
   std::string AutoEqTargetName(const std::filesystem::path &file)
   {
-    std::string name = file.stem().string();
-    name.erase(0, std::string_view("AutoEQCompressed").size());
+    std::u8string stem = file.stem().u8string();
+    std::string name(stem.begin(), stem.end());
+    name.erase(
+        0, std::min(name.size(), std::string_view("AutoEQCompressed").size()));
     while (!name.empty() &&
            std::isdigit(static_cast<unsigned char>(name.back())))
       name.pop_back();

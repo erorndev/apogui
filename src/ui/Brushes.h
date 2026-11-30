@@ -21,6 +21,7 @@ namespace apo
     std::map<std::pair<uint32_t, float>,
              Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>>
         cache_;
+    Microsoft::WRL::ComPtr<ID2D1DeviceContext> context_;
   };
 
 }

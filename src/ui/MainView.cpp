@@ -35,6 +35,7 @@ namespace apo
 
     body_ = AddChild(root);
     YGNodeStyleSetFlexGrow(body_, 1.0f);
+    YGNodeStyleSetFlexBasis(body_, 0.0f);
     YGNodeStyleSetGap(body_, YGGutterAll, theme::kSpaceXl * 2.0f);
 
     chartColumn_ = AddChild(body_);
@@ -58,58 +59,90 @@ namespace apo
     YGNodeStyleSetHeight(tableHeader_, kTableHeaderHeight);
     YGNodeStyleSetWidth(tableHeader_, kPanelWidth);
 
-    RebuildRows();
+    list_ = AddChild(panel_);
+    YGNodeStyleSetFlexGrow(list_, 1.0f);
+    YGNodeStyleSetFlexShrink(list_, 1.0f);
+    YGNodeStyleSetFlexBasis(list_, 0.0f);
+
     UpdateCurve();
   }
 
-  void MainView::RebuildRows()
+  D2D1_RECT_F MainView::RowRect(size_t row) const
   {
-    for (YGNodeRef row : rows_) {
-      YGNodeRemoveChild(panel_, row);
-      YGNodeFree(row);
-    }
-    rows_.clear();
-    for (size_t i = 0; i < Bands().size(); ++i) {
-      YGNodeRef row = AddChild(panel_);
-      YGNodeStyleSetHeight(row, kRowHeight);
-      YGNodeStyleSetWidth(row, kPanelWidth);
-      rows_.push_back(row);
-    }
+    D2D1_RECT_F list = AbsoluteRect(list_);
+    float top = list.top + static_cast<float>(row) * kRowHeight - listScroll_;
+    return D2D1::RectF(list.left, top, list.left + kPanelWidth,
+                       top + kRowHeight);
+  }
+
+  D2D1_RECT_F MainView::ListClip() const
+  {
+    D2D1_RECT_F list = AbsoluteRect(list_);
+    return RowHighlight(
+        D2D1::RectF(list.left, list.top, list.left + kPanelWidth, list.bottom));
+  }
+
+  float MainView::MaxListScroll() const
+  {
+    D2D1_RECT_F list = AbsoluteRect(list_);
+    float content = static_cast<float>(Bands().size()) * kRowHeight;
+    return std::max(0.0f, content - (list.bottom - list.top));
+  }
+
+  bool MainView::RowVisible(size_t row) const
+  {
+    D2D1_RECT_F rect = RowRect(row);
+    D2D1_RECT_F clip = ListClip();
+    return rect.top >= clip.top - 0.5f && rect.bottom <= clip.bottom + 0.5f;
   }
 
   void MainView::Checkpoint() { doc_.Checkpoint(); }
+
+  void MainView::EndDrag()
+  {
+    if (drag_ && !drag_->moved)
+      doc_.DropCheckpoint();
+    drag_.reset();
+  }
+
+  void MainView::CancelInteraction()
+  {
+    editor_.reset();
+    EndDrag();
+    hovered_.reset();
+  }
 
   void MainView::StructureChanged()
   {
     editor_.reset();
     drag_.reset();
     hovered_.reset();
-    RebuildRows();
     Refresh();
   }
 
   bool MainView::Undo()
   {
+    CancelInteraction();
     if (!doc_.Undo())
       return false;
-    RebuildRows();
-    Refresh();
+    StructureChanged();
     return true;
   }
 
   bool MainView::Redo()
   {
+    CancelInteraction();
     if (!doc_.Redo())
       return false;
-    RebuildRows();
-    Refresh();
+    StructureChanged();
     return true;
   }
 
   void MainView::AddBand(double frequencyHz)
   {
+    CancelInteraction();
     selected_ = doc_.AddBand(frequencyHz);
-    RebuildRows();
+    reveal_ = selected_;
     Refresh();
   }
 
@@ -117,13 +150,13 @@ namespace apo
   {
     if (!selected_)
       return;
+    CancelInteraction();
     doc_.RemoveBand(*selected_);
-    RebuildRows();
     if (Bands().empty())
       selected_.reset();
     else
       selected_ = std::min(*selected_, Bands().size() - 1);
-    hovered_.reset();
+    reveal_ = selected_;
     Refresh();
   }
 
@@ -244,8 +277,10 @@ namespace apo
 
   void MainView::ReplaceEqualizer(Profile next)
   {
+    CancelInteraction();
     doc_.ReplaceEqualizer(std::move(next));
     selected_.reset();
+    listScroll_ = 0.0f;
     StructureChanged();
   }
   void MainView::SetPresetNames(std::vector<std::wstring> names)
@@ -278,8 +313,10 @@ namespace apo
 
   void MainView::SwitchProfile(Profile next)
   {
+    CancelInteraction();
     doc_.Reset(std::move(next));
     selected_.reset();
+    listScroll_ = 0.0f;
     StructureChanged();
   }
   bool MainView::SetComparing(bool comparing)
@@ -311,6 +348,7 @@ namespace apo
 
   void MainView::AdjustTone(Tone tone, double deltaDb)
   {
+    CancelInteraction();
     doc_.AdjustTone(tone, deltaDb);
     selected_.reset();
     StructureChanged();
@@ -318,6 +356,7 @@ namespace apo
 
   void MainView::ApplyBulk(BulkOp op)
   {
+    CancelInteraction();
     doc_.ApplyBulk(op);
     if (op == BulkOp::Clear || op == BulkOp::GraphicEq)
       selected_.reset();
@@ -327,12 +366,10 @@ namespace apo
   {
     if (channel == doc_.Channel())
       return;
+    CancelInteraction();
     doc_.SetChannel(channel);
-    editor_.reset();
-    drag_.reset();
     selected_.reset();
-    hovered_.reset();
-    RebuildRows();
+    listScroll_ = 0.0f;
     UpdateCurve();
   }
   void MainView::BeginNameEdit(bool rename)
@@ -386,17 +423,43 @@ namespace apo
     stacked_ = width < kStackBelowWidth;
     YGNodeStyleSetFlexDirection(body_, stacked_ ? YGFlexDirectionColumn
                                                 : YGFlexDirectionRow);
-    if (stacked_)
+    float titleHeight =
+        doc_.Channel().empty() ? kChartHeaderHeight : kSectionHeaderHeight;
+    YGNodeStyleSetHeight(panelTitle_, titleHeight);
+    if (stacked_) {
+      size_t count = Bands().size();
+      float chrome = titleHeight + kTableHeaderHeight;
+      float content = static_cast<float>(std::max<size_t>(count, 1));
+      float minimum =
+          static_cast<float>(std::clamp<size_t>(count, 1, kMinStackedRows));
       YGNodeStyleSetWidthAuto(panel_);
-    else
+      YGNodeStyleSetFlexShrink(panel_, 1.0f);
+      YGNodeStyleSetFlexBasis(panel_, chrome + content * kRowHeight);
+      YGNodeStyleSetMinHeight(panel_, chrome + minimum * kRowHeight);
+      YGNodeStyleSetMinHeight(curve_, kMinStackedCurveHeight);
+    } else {
       YGNodeStyleSetWidth(panel_, kPanelWidth);
-    YGNodeStyleSetHeight(panelTitle_, doc_.Channel().empty()
-                                          ? kChartHeaderHeight
-                                          : kSectionHeaderHeight);
+      YGNodeStyleSetFlexShrink(panel_, 0.0f);
+      YGNodeStyleSetFlexBasisAuto(panel_);
+      YGNodeStyleSetMinHeight(panel_, 0.0f);
+      YGNodeStyleSetMinHeight(curve_, kMinCurveHeight);
+    }
 
     YGNodeStyleSetWidth(root, width);
     YGNodeStyleSetHeight(root, height);
     YGNodeCalculateLayout(root, width, height, YGDirectionLTR);
+
+    if (reveal_ && *reveal_ < Bands().size()) {
+      D2D1_RECT_F list = AbsoluteRect(list_);
+      float view = list.bottom - list.top;
+      float top = static_cast<float>(*reveal_) * kRowHeight;
+      if (top < listScroll_)
+        listScroll_ = top;
+      else if (top + kRowHeight > listScroll_ + view)
+        listScroll_ = top + kRowHeight - view;
+    }
+    reveal_.reset();
+    listScroll_ = std::clamp(listScroll_, 0.0f, MaxListScroll());
   }
 
 }

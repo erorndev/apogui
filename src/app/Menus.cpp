@@ -105,6 +105,7 @@ void BeginPowerHotkeyCapture()
 {
   g_app.captureTarget = std::string();
   g_app.view->BeginHotkeyCapture(L"turning the equalizer on or off");
+  SyncHotkeyCapture();
 }
 
 void ToggleSpectrum(HWND hwnd)
@@ -362,16 +363,16 @@ HMENU PluginsMenu(HWND hwnd, MenuCommands &commands)
     auto act = [hwnd, i](PluginAction action) {
       return [hwnd, i, action] { ApplyPluginAction(hwnd, i, action); };
     };
-    commands.Append(item, L"Settings...", act(PluginAction::Settings),
-                    Grayed(g_app.editingPlugin));
+    UINT busy = Grayed(g_app.editingPlugin);
+    commands.Append(item, L"Settings...", act(PluginAction::Settings), busy);
     commands.Append(item, L"On", act(PluginAction::Toggle),
-                    Checked(plugins[i].enabled));
+                    Checked(plugins[i].enabled) | busy);
     if (i > 0)
-      commands.Append(item, L"Move up", act(PluginAction::MoveUp));
+      commands.Append(item, L"Move up", act(PluginAction::MoveUp), busy);
     if (i + 1 < plugins.size())
-      commands.Append(item, L"Move down", act(PluginAction::MoveDown));
+      commands.Append(item, L"Move down", act(PluginAction::MoveDown), busy);
     AppendSeparator(item);
-    commands.Append(item, L"Remove", act(PluginAction::Remove));
+    commands.Append(item, L"Remove", act(PluginAction::Remove), busy);
     std::wstring label = FromUtf8(apo::DisplayName(plugins[i]));
     if (!plugins[i].enabled)
       label += L"\tOff";
@@ -428,12 +429,22 @@ void ShowMoreMenu(HWND hwnd, const D2D1_RECT_F &anchor)
   commands.Run(ShowMenu(hwnd, menu, anchor));
 }
 
-void DeleteCurrentPreset(HWND hwnd, const std::wstring &current)
+bool IsCurrentPreset(const std::wstring &name, const std::string &device)
 {
+  return g_app.view->PresetName() == name &&
+         g_app.view->GetProfile().device == device;
+}
+
+void DeleteCurrentPreset(HWND hwnd, const std::wstring &current,
+                         const std::string &device)
+{
+  if (!IsCurrentPreset(current, device))
+    return;
   std::wstring prompt =
       L"Delete the preset \"" + current + L"\"? This can't be undone.";
   if (MessageBoxW(hwnd, prompt.c_str(), L"ApoGUI",
-                  MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+                  MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES ||
+      !IsCurrentPreset(current, device))
     return;
   if (apo::DeletePreset(PresetFolder(), current)) {
     g_app.view->SetPresetName(L"");
@@ -452,16 +463,21 @@ void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor)
       storage ? apo::ListPresets(PresetFolder()) : std::vector<std::wstring>{};
   g_app.view->SetPresetNames(names);
   std::wstring current = g_app.view->PresetName();
+  std::string device = g_app.view->GetProfile().device;
   bool hasCurrent = storage && !current.empty();
   MenuCommands commands;
 
   HMENU menu = CreatePopupMenu();
   if (storage) {
     if (hasCurrent)
-      commands.Append(menu, L"Save “" + current + L"”", [hwnd, current] {
-        if (!apo::SavePreset(PresetFolder(), current, g_app.view->GetProfile()))
-          ShowError(hwnd, L"Couldn't save the preset.");
-      });
+      commands.Append(menu, L"Save “" + current + L"”",
+                      [hwnd, current, device] {
+                        if (!IsCurrentPreset(current, device))
+                          return;
+                        if (!apo::SavePreset(PresetFolder(), current,
+                                             g_app.view->GetProfile()))
+                          ShowError(hwnd, L"Couldn't save the preset.");
+                      });
     commands.Append(menu, L"Save as new preset...",
                     [] { g_app.view->BeginNameEdit(false); });
   }
@@ -481,17 +497,23 @@ void ShowPresetMenu(HWND hwnd, const D2D1_RECT_F &anchor)
 
   if (hasCurrent) {
     HMENU manage = CreatePopupMenu();
-    commands.Append(manage, L"Rename...",
-                    [] { g_app.view->BeginNameEdit(true); });
-    commands.Append(manage, L"Keyboard shortcut...", [current] {
+    commands.Append(manage, L"Rename...", [current, device] {
+      if (IsCurrentPreset(current, device))
+        g_app.view->BeginNameEdit(true);
+    });
+    commands.Append(manage, L"Keyboard shortcut...", [current, device] {
+      if (!IsCurrentPreset(current, device))
+        return;
       g_app.captureTarget = ToUtf8(current);
       g_app.view->BeginHotkeyCapture(current);
+      SyncHotkeyCapture();
     });
     commands.Append(manage, L"Create desktop shortcut",
                     [hwnd, current] { CreatePresetShortcut(hwnd, current); });
     AppendSeparator(manage);
-    commands.Append(manage, L"Delete",
-                    [hwnd, current] { DeleteCurrentPreset(hwnd, current); });
+    commands.Append(manage, L"Delete", [hwnd, current, device] {
+      DeleteCurrentPreset(hwnd, current, device);
+    });
     AppendSubmenu(menu, manage, L"This preset");
   }
 

@@ -128,7 +128,9 @@ namespace apo
         }
         double q = Number(ini, "Qualities" + suffix, "Quality" + n)
                        .value_or(kDefaultPeaceQ);
-        bands.push_back(Band{*type, *hz, gain, q, true});
+        Band band{*type, *hz, gain, q, true};
+        if (SanitizeBand(band))
+          bands.push_back(band);
       }
       return bands;
     };

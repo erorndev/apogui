@@ -6,7 +6,10 @@ namespace
   class DeviceWatcher : public IMMNotificationClient
   {
   public:
-    explicit DeviceWatcher(HWND hwnd) : hwnd_(hwnd) {}
+    DeviceWatcher(HWND hwnd, IMMDeviceEnumerator *enumerator)
+        : hwnd_(hwnd), enumerator_(enumerator)
+    {
+    }
     ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
     ULONG STDMETHODCALLTYPE Release() override
     {
@@ -33,9 +36,10 @@ namespace
         Post();
       return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR id, DWORD) override
     {
-      Post();
+      if (IsRender(id))
+        Post();
       return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { return S_OK; }
@@ -47,12 +51,23 @@ namespace
     }
 
   private:
+    bool IsRender(LPCWSTR id)
+    {
+      Microsoft::WRL::ComPtr<IMMDevice> device;
+      Microsoft::WRL::ComPtr<IMMEndpoint> endpoint;
+      EDataFlow flow = eAll;
+      if (!id || FAILED(enumerator_->GetDevice(id, &device)) ||
+          FAILED(device.As(&endpoint)) || FAILED(endpoint->GetDataFlow(&flow)))
+        return true;
+      return flow == eRender;
+    }
     void Post()
     {
       if (HWND hwnd = hwnd_)
         PostMessageW(hwnd, kDevicesChanged, 0, 0);
     }
     std::atomic<HWND> hwnd_;
+    Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator_;
     std::atomic<ULONG> refs_{1};
   };
 
@@ -66,7 +81,7 @@ void WatchDevices(HWND hwnd)
   if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                               IID_PPV_ARGS(&g_deviceEnumerator))))
     return;
-  g_deviceWatcher = new DeviceWatcher(hwnd);
+  g_deviceWatcher = new DeviceWatcher(hwnd, g_deviceEnumerator.Get());
   g_deviceEnumerator->RegisterEndpointNotificationCallback(g_deviceWatcher);
 }
 

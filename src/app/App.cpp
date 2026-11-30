@@ -195,6 +195,7 @@ void AfterInput(HWND hwnd, bool redraw)
   if (redraw)
     InvalidateRect(hwnd, nullptr, FALSE);
   g_app.tray.Update(TrayTip());
+  SyncHotkeyCapture();
 }
 
 void ShowError(HWND hwnd, const std::wstring &message)

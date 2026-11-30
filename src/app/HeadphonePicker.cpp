@@ -174,7 +174,7 @@ namespace
   {
     if (p.targetIndex == 0)
       return L"Latest from AutoEQ (online)";
-    return FromAnsi(apo::AutoEqTargetName(p.files[p.targetIndex - 1])) +
+    return FromUtf8(apo::AutoEqTargetName(p.files[p.targetIndex - 1])) +
            L" (saved)";
   }
 
@@ -418,6 +418,8 @@ void ShowHeadphonePicker(HWND owner)
       SendMessageW(p.list, msg.message, msg.wParam, msg.lParam);
       continue;
     }
+    if (apo::SelectAllInEdit(msg))
+      continue;
     if (IsDialogMessageW(p.window, &msg))
       continue;
     TranslateMessage(&msg);

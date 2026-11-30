@@ -2,6 +2,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <filesystem>
+#include <fstream>
+#include <vector>
+
 TEST_CASE("AutoEQ compressed entries parse")
 {
   const char *text = "5.1 2\n"
@@ -51,4 +55,25 @@ TEST_CASE("AutoEQ target names are readable")
   REQUIRE(apo::AutoEqTargetName("AutoEQCompressedHarman5.txt") == "Harman");
   REQUIRE(apo::AutoEqTargetName("AutoEQCompressedIEFBass5.txt") ==
           "IEF with bass boost");
+  REQUIRE_NOTHROW(apo::AutoEqTargetName(L"日本語.txt"));
+}
+
+TEST_CASE("AutoEQ file search ignores non-ANSI names")
+{
+  std::filesystem::path dir =
+      std::filesystem::temp_directory_path() / "apogui_tests" / "autoeq";
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  std::ofstream(dir / L"日本語.txt") << "x";
+  std::ofstream(dir / "AutoEQCompressedHarman5.txt") << "x";
+  std::vector<std::filesystem::path> files;
+  REQUIRE_NOTHROW(files = apo::FindAutoEqFiles(dir));
+  REQUIRE(files.size() == 1);
+}
+
+TEST_CASE("AutoEQ bands with invalid values are clamped")
+{
+  auto eqs = apo::ParseAutoEq("5.1 2\nDModel\nA-2P1000G2Q0\n");
+  REQUIRE(eqs.size() == 1);
+  REQUIRE(eqs[0].bands[0].q == apo::kBandMinQ);
 }

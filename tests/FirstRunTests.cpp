@@ -179,4 +179,47 @@ TEST_CASE("An existing backup is never overwritten")
   REQUIRE_FALSE(apo::RunFirstTimeSetup(dir));
   REQUIRE(*apo::ReadTextFile(dir / "config.txt.apogui-backup") ==
           "original\r\n");
+  bool timestamped = false;
+  for (const auto &entry : fs::directory_iterator(dir))
+    timestamped |= entry.path().filename().wstring().starts_with(
+        L"config.txt.apogui-backup-");
+  REQUIRE(timestamped);
+}
+
+TEST_CASE("Fixing config.txt keeps existing lines and appends the include")
+{
+  fs::path dir = FreshDir("append");
+  Write(dir / "config.txt", "Device: Speakers\r\nPreamp: -3 dB");
+  REQUIRE_FALSE(apo::PointConfigToApoGui(dir));
+  REQUIRE(*apo::ReadTextFile(dir / "config.txt") ==
+          "Device: Speakers\r\nPreamp: -3 dB\r\nInclude: apogui.txt\r\n");
+  REQUIRE(*apo::ReadTextFile(dir / "config.txt.apogui-backup") ==
+          "Device: Speakers\r\nPreamp: -3 dB");
+
+  REQUIRE_FALSE(apo::PointConfigToApoGui(dir));
+  REQUIRE(*apo::ReadTextFile(dir / "config.txt") ==
+          "Device: Speakers\r\nPreamp: -3 dB\r\nInclude: apogui.txt\r\n");
+
+  Write(dir / "config.txt", "  include:  APOGUI.TXT \r\n");
+  REQUIRE_FALSE(apo::PointConfigToApoGui(dir));
+  REQUIRE(*apo::ReadTextFile(dir / "config.txt") ==
+          "  include:  APOGUI.TXT \r\n");
+}
+
+TEST_CASE("Several device sections are reported instead of merged")
+{
+  apo::ImportResult second = apo::ImportProfile(
+      apo::ParseConfig("Device: Speakers\r\n"
+                       "Filter 1: ON PK Fc 100 Hz Gain 1 dB Q 1\r\n"
+                       "Device: Headphones\r\n"
+                       "Filter 2: ON PK Fc 200 Hz Gain 2 dB Q 1\r\n"));
+  REQUIRE(second.unsupported.size() == 1);
+  REQUIRE(second.unsupported[0] == "Device: Headphones");
+  REQUIRE(second.profile.device == "Speakers");
+
+  apo::ImportResult late = apo::ImportProfile(
+      apo::ParseConfig("Filter 1: ON PK Fc 100 Hz Gain 1 dB Q 1\r\n"
+                       "Device: Headphones\r\n"));
+  REQUIRE(late.unsupported.size() == 1);
+  REQUIRE(late.profile.device.empty());
 }

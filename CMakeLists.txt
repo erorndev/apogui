@@ -137,7 +137,7 @@ add_executable(ApoGUI WIN32
 target_link_libraries(ApoGUI PRIVATE
   apo_core
   yogacore
-  d3d11 dxgi d2d1 dwrite dwmapi uxtheme comctl32 crypt32
+  d3d11 dxgi d2d1 dwrite dwmapi uxtheme comctl32 crypt32 bcrypt
 )
 target_compile_definitions(ApoGUI PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
   APOGUI_VERSION_W=L"${PROJECT_VERSION}")

@@ -62,6 +62,8 @@ namespace apo
     void ApplyClipGuard();
 
   private:
+    bool Step(std::vector<Profile> &from, std::vector<Profile> &to);
+
     Profile profile_;
     std::string channel_;
     std::vector<Profile> undo_;

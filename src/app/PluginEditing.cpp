@@ -1,43 +1,89 @@
 #include "app/App.h"
 
-void EditPlugin(HWND hwnd, int index, const apo::VstPlugin &plugin)
+namespace
 {
-  if (g_app.editingPlugin)
-    return;
-  wchar_t temp[MAX_PATH]{};
-  GetTempPathW(MAX_PATH, temp);
-  std::filesystem::path state =
-      std::filesystem::path(temp) /
-      std::format(L"apogui-plugin-{}.txt", GetCurrentProcessId());
-  if (!apo::WriteTextFileAtomic(state, apo::SerializeEditorState(plugin))) {
-    ShowError(hwnd, L"Couldn't prepare the plugin window.");
-    return;
+
+  bool SamePlugin(const apo::VstPlugin &a, const apo::VstPlugin &b)
+  {
+    return a.library == b.library && a.name == b.name && a.chunk == b.chunk &&
+           a.params == b.params;
   }
-  std::wstring command = L"\"" + ExePath().wstring() + L"\" --vst-editor \"" +
-                         state.wstring() + L"\"";
-  STARTUPINFOW startup{sizeof(startup)};
-  PROCESS_INFORMATION process{};
-  if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0,
-                      nullptr, nullptr, &startup, &process)) {
-    ShowError(hwnd, L"Couldn't open the plugin window.");
-    return;
+
+  void EditPlugin(HWND hwnd, std::optional<apo::VstPlugin> original,
+                  const apo::VstPlugin &plugin)
+  {
+    if (g_app.editingPlugin)
+      return;
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    std::filesystem::path state =
+        std::filesystem::path(temp) /
+        std::format(L"apogui-plugin-{}.txt", GetCurrentProcessId());
+    if (!apo::WriteTextFileAtomic(state, apo::SerializeEditorState(plugin))) {
+      ShowError(hwnd, L"Couldn't prepare the plugin window.");
+      return;
+    }
+    std::wstring command = L"\"" + ExePath().wstring() + L"\" --vst-editor \"" +
+                           state.wstring() + L"\"";
+    STARTUPINFOW startup{sizeof(startup)};
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0,
+                        nullptr, nullptr, &startup, &process)) {
+      ShowError(hwnd, L"Couldn't open the plugin window.");
+      return;
+    }
+    CloseHandle(process.hThread);
+    HANDLE wait = nullptr;
+    if (!DuplicateHandle(GetCurrentProcess(), process.hProcess,
+                         GetCurrentProcess(), &wait, 0, FALSE,
+                         DUPLICATE_SAME_ACCESS)) {
+      TerminateProcess(process.hProcess, 1);
+      CloseHandle(process.hProcess);
+      std::error_code ec;
+      std::filesystem::remove(state, ec);
+      ShowError(hwnd, L"Couldn't open the plugin window.");
+      return;
+    }
+    g_app.editingPlugin = true;
+    g_app.pluginProcess = process.hProcess;
+    g_app.pluginState = state;
+    std::thread([hwnd, state, wait, device = g_app.view->GetProfile().device,
+                 original = std::move(original)] {
+      WaitForSingleObject(wait, INFINITE);
+      DWORD code = 1;
+      GetExitCodeProcess(wait, &code);
+      CloseHandle(wait);
+      auto *edit =
+          new PluginEdit{device, original, static_cast<int>(code), state};
+      if (!PostMessageW(hwnd, kPluginEdited, 0, reinterpret_cast<LPARAM>(edit)))
+        delete edit;
+    }).detach();
   }
-  CloseHandle(process.hThread);
-  g_app.editingPlugin = true;
-  std::thread([hwnd, index, state, handle = process.hProcess] {
-    WaitForSingleObject(handle, INFINITE);
-    DWORD code = 1;
-    GetExitCodeProcess(handle, &code);
-    CloseHandle(handle);
-    auto *edit = new PluginEdit{index, static_cast<int>(code), state};
-    if (!PostMessageW(hwnd, kPluginEdited, 0, reinterpret_cast<LPARAM>(edit)))
-      delete edit;
-  }).detach();
+
+}
+
+void ClosePluginEditor()
+{
+  if (!g_app.pluginProcess)
+    return;
+  TerminateProcess(g_app.pluginProcess, 1);
+  WaitForSingleObject(g_app.pluginProcess, 2000);
+  CloseHandle(g_app.pluginProcess);
+  g_app.pluginProcess = nullptr;
+  std::error_code ec;
+  std::filesystem::remove(g_app.pluginState, ec);
+  g_app.pluginState.clear();
+  g_app.editingPlugin = false;
 }
 
 void FinishPluginEdit(HWND hwnd, const PluginEdit &edit)
 {
   g_app.editingPlugin = false;
+  if (g_app.pluginProcess) {
+    CloseHandle(g_app.pluginProcess);
+    g_app.pluginProcess = nullptr;
+  }
+  g_app.pluginState.clear();
   auto text = apo::ReadTextFile(edit.state);
   std::error_code ec;
   std::filesystem::remove(edit.state, ec);
@@ -65,12 +111,19 @@ void FinishPluginEdit(HWND hwnd, const PluginEdit &edit)
     ShowError(hwnd, L"Couldn't read the plugin settings.");
     return;
   }
+  if (g_app.view->GetProfile().device != edit.device)
+    return;
   std::vector<apo::VstPlugin> plugins = g_app.view->GetProfile().plugins;
-  if (edit.index < 0) {
+  if (!edit.original) {
     plugins.push_back(*plugin);
-  } else if (edit.index < static_cast<int>(plugins.size())) {
-    plugin->enabled = plugins[edit.index].enabled;
-    plugins[edit.index] = *plugin;
+  } else {
+    auto found = std::ranges::find_if(plugins, [&](const apo::VstPlugin &p) {
+      return SamePlugin(p, *edit.original);
+    });
+    if (found == plugins.end())
+      return;
+    plugin->enabled = found->enabled;
+    *found = *plugin;
   }
   g_app.view->SetPlugins(std::move(plugins));
   if (edit.exitCode == apo::kVstEditorNoWindow)
@@ -98,17 +151,17 @@ void AddPlugin(HWND hwnd)
   apo::VstPlugin plugin;
   plugin.library = ToUtf8(path);
   CoTaskMemFree(path);
-  EditPlugin(hwnd, -1, plugin);
+  EditPlugin(hwnd, std::nullopt, plugin);
 }
 
 void ApplyPluginAction(HWND hwnd, size_t index, PluginAction action)
 {
   std::vector<apo::VstPlugin> plugins = g_app.view->GetProfile().plugins;
-  if (index >= plugins.size())
+  if (index >= plugins.size() || g_app.editingPlugin)
     return;
   switch (action) {
   case PluginAction::Settings:
-    EditPlugin(hwnd, static_cast<int>(index), plugins[index]);
+    EditPlugin(hwnd, plugins[index], plugins[index]);
     return;
   case PluginAction::Toggle:
     plugins[index].enabled = !plugins[index].enabled;

@@ -43,7 +43,7 @@ namespace apo
     float dpiX = 96.0f, dpiY = 96.0f;
     ctx->GetDpi(&dpiX, &dpiY);
     int pixels = static_cast<int>(kIconSize * dpiX / 96.0f + 0.5f);
-    if (icon_ && iconContext_ == ctx && iconPixels_ == pixels &&
+    if (icon_ && iconContext_.Get() == ctx && iconPixels_ == pixels &&
         iconAccent_ == accent)
       return icon_.Get();
     icon_.Reset();

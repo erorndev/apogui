@@ -82,3 +82,17 @@ TEST_CASE("Notch, band pass and all pass have the expected shape")
   REQUIRE_THAT(Db(all, 300.0), WithinAbs(0.0, 0.01));
   REQUIRE_THAT(Db(all, 5000.0), WithinAbs(0.0, 0.01));
 }
+
+TEST_CASE("Invalid bands pass audio through instead of producing NaN")
+{
+  Band zeroQ{Band::Type::Peaking, 1000.0, 6.0, 0.0, true};
+  Band negativeQ{Band::Type::LowPass, 1000.0, 0.0, -1.0, true};
+  Band zeroHz{Band::Type::HighShelf, 0.0, 6.0, 0.7, true};
+  Band aboveNyquist{Band::Type::Peaking, 30000.0, 6.0, 1.0, true};
+  Band infinite{Band::Type::Peaking, 1000.0, INFINITY, 1.0, true};
+  for (const Band &band : {zeroQ, negativeQ, zeroHz, aboveNyquist, infinite}) {
+    double db = Db(band, 1000.0);
+    REQUIRE(std::isfinite(db));
+    REQUIRE_THAT(db, WithinAbs(0.0, 1e-9));
+  }
+}

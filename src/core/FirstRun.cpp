@@ -5,6 +5,8 @@
 #include "core/TextFile.h"
 
 #include <algorithm>
+#include <chrono>
+#include <ctime>
 #include <format>
 
 namespace apo
@@ -13,6 +15,52 @@ namespace apo
   {
 
     constexpr int kMaxIncludeDepth = 8;
+
+    std::string IncludeLine() { return std::string("Include: ") + kApoFile; }
+
+    bool IsApoGuiInclude(std::string_view line)
+    {
+      auto include = ValueAfter(Trim(line), "Include:");
+      return include && IEquals(*include, kApoFile);
+    }
+
+    std::string Timestamp()
+    {
+      std::time_t now = std::chrono::system_clock::to_time_t(
+          std::chrono::system_clock::now());
+      std::tm local{};
+      localtime_s(&local, &now);
+      return std::format("{:04}{:02}{:02}-{:02}{:02}{:02}",
+                         local.tm_year + 1900, local.tm_mon + 1, local.tm_mday,
+                         local.tm_hour, local.tm_min, local.tm_sec);
+    }
+
+    std::optional<std::string> BackUpConfig(const std::filesystem::path &dir,
+                                            const std::string &original)
+    {
+      std::filesystem::path backup = dir / kBackupFile;
+      auto existing = ReadTextFile(backup);
+      if (existing && *existing == original)
+        return std::nullopt;
+      if (existing || std::filesystem::exists(backup))
+        backup += "-" + Timestamp();
+      if (!WriteTextFileAtomic(backup, original))
+        return "Couldn't back up " + (dir / kConfigFile).string();
+      return std::nullopt;
+    }
+
+    std::optional<std::string>
+    ReplaceConfigWithInclude(const std::filesystem::path &dir)
+    {
+      std::filesystem::path configPath = dir / kConfigFile;
+      if (auto original = ReadTextFile(configPath)) {
+        if (auto error = BackUpConfig(dir, *original))
+          return error;
+      }
+      if (!WriteTextFileAtomic(configPath, IncludeLine() + "\r\n"))
+        return "Couldn't update " + configPath.string();
+      return std::nullopt;
+    }
 
     void Resolve(const std::filesystem::path &file, int depth, ApoConfig &out)
     {
@@ -51,11 +99,13 @@ namespace apo
       ImportResult Run(const ApoConfig &resolved)
       {
         for (const ConfigEntry &entry : resolved.entries) {
-          if (const auto *preamp = std::get_if<Preamp>(&entry))
+          if (const auto *preamp = std::get_if<Preamp>(&entry)) {
             AddPreamp(*preamp);
-          else if (const auto *band = std::get_if<Band>(&entry))
+            imported_ = true;
+          } else if (const auto *band = std::get_if<Band>(&entry)) {
             CurrentBands().push_back(*band);
-          else
+            imported_ = true;
+          } else
             AddLine(std::get<std::string>(entry));
         }
         return std::move(result_);
@@ -107,6 +157,9 @@ namespace apo
       bool ApplyLine(std::string_view line)
       {
         if (auto device = ValueAfter(line, "Device:")) {
+          if (deviceSeen_ || imported_)
+            return false;
+          deviceSeen_ = true;
           result_.profile.device = std::string(*device);
           return true;
         }
@@ -139,6 +192,8 @@ namespace apo
 
       ImportResult result_;
       std::string channel_;
+      bool deviceSeen_ = false;
+      bool imported_ = false;
     };
 
   }
@@ -172,7 +227,7 @@ namespace apo
     if (!SaveConfig(dir / kApoFile, ToApoConfig(imported.profile)))
       return "Couldn't write " + (dir / kApoFile).string();
 
-    return PointConfigToApoGui(dir);
+    return ReplaceConfigWithInclude(dir);
   }
 
   bool UsesApoGui(const std::filesystem::path &dir)
@@ -180,10 +235,7 @@ namespace apo
     auto text = ReadTextFile(dir / kConfigFile);
     if (!text)
       return false;
-    return std::ranges::any_of(SplitLines(*text), [](std::string_view line) {
-      auto include = ValueAfter(Trim(line), "Include:");
-      return include && IEquals(*include, kApoFile);
-    });
+    return std::ranges::any_of(SplitLines(*text), IsApoGuiInclude);
   }
 
   std::optional<std::string>
@@ -191,12 +243,18 @@ namespace apo
   {
     std::filesystem::path configPath = dir / kConfigFile;
     auto original = ReadTextFile(configPath);
-    if (original && !std::filesystem::exists(dir / kBackupFile) &&
-        !WriteTextFileAtomic(dir / kBackupFile, *original))
-      return "Couldn't back up " + configPath.string();
+    if (!original)
+      return ReplaceConfigWithInclude(dir);
+    if (std::ranges::any_of(SplitLines(*original), IsApoGuiInclude))
+      return std::nullopt;
+    if (auto error = BackUpConfig(dir, *original))
+      return error;
 
-    std::string include = std::string("Include: ") + kApoFile + "\r\n";
-    if (!WriteTextFileAtomic(configPath, include))
+    std::string updated = *original;
+    if (!updated.empty() && updated.back() != '\n')
+      updated += "\r\n";
+    updated += IncludeLine() + "\r\n";
+    if (!WriteTextFileAtomic(configPath, updated))
       return "Couldn't update " + configPath.string();
     return std::nullopt;
   }

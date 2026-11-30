@@ -23,6 +23,8 @@ namespace apo
     constexpr int kMinWidth = 160;
     constexpr int kRadius = 4;
     constexpr int kMaxHeight = 480;
+    constexpr size_t kSearchThreshold = 8;
+    constexpr size_t kMaxFilterLength = 64;
 
     struct Item {
       std::wstring text;
@@ -38,7 +40,12 @@ namespace apo
 
     struct Popup {
       HWND hwnd = nullptr;
+      std::vector<Item> all;
       std::vector<Item> items;
+      std::wstring filter;
+      bool searchable = false;
+      bool selected = false;
+      int header = 0;
       int hover = -1;
       RECT rect{};
       int scroll = 0;
@@ -100,7 +107,7 @@ namespace apo
     SIZE Layout(Popup &popup, HDC dc)
     {
       SelectObject(dc, g_session->font);
-      int textWidth = 0, shortcutWidth = 0, y = Px(kPadding);
+      int textWidth = 0, shortcutWidth = 0, y = Px(kPadding) + popup.header;
       bool anySub = false;
       for (Item &item : popup.items) {
         item.top = y;
@@ -188,11 +195,52 @@ namespace apo
         }
       }
 
+      if (popup.searchable) {
+        RECT bar{0, 0, client.right, popup.header};
+        FillSolid(dc, bar, ToColorRef(palette.background.rgb));
+        COLORREF muted = Blend(palette.label, palette.background, 0.6f);
+        SelectObject(dc, g_session->icons);
+        SetTextColor(dc, muted);
+        RECT glyph{inset, 0, inset + Px(kGutter), popup.header};
+        DrawTextW(dc, L"\xE721", 1, &glyph,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(dc, g_session->font);
+        RECT text{inset + Px(kGutter), 0, client.right - Px(kTrailing),
+                  popup.header};
+        bool empty = popup.filter.empty();
+        const std::wstring &shown =
+            empty ? std::wstring(L"Type to search") : popup.filter;
+        SIZE extent{};
+        if (!empty)
+          GetTextExtentPoint32W(dc, popup.filter.c_str(),
+                                static_cast<int>(popup.filter.size()), &extent);
+        int textRight = std::min<int>(text.left + extent.cx, text.right);
+        int mid = popup.header / 2;
+        if (!empty && popup.selected) {
+          RECT mark{text.left - Px(2), mid - Px(9), textRight + Px(2),
+                    mid + Px(9)};
+          FillRoundRect(dc, mark, static_cast<float>(Px(2)),
+                        Blend(palette.accent, palette.background, 0.35f));
+        }
+        SetTextColor(dc, empty ? muted : ToColorRef(palette.label.rgb));
+        DrawTextW(dc, shown.c_str(), static_cast<int>(shown.size()), &text,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX |
+                      DT_END_ELLIPSIS);
+        if (!empty && !popup.selected) {
+          int caretX = std::min<int>(textRight + Px(1), text.right);
+          RECT caret{caretX, mid - Px(8), caretX + Px(1), mid + Px(8)};
+          FillSolid(dc, caret, ToColorRef(palette.accent.rgb));
+        }
+        RECT line{inset + Px(8), popup.header - 1, client.right - inset - Px(8),
+                  popup.header};
+        FillSolid(dc, line, Blend(palette.label, palette.background, 0.14f));
+      }
+
       int strip = Px(14);
       SelectObject(dc, g_session->icons);
       SetTextColor(dc, Blend(palette.label, palette.background, 0.6f));
       if (popup.scroll > 0) {
-        RECT top{0, 0, client.right, strip};
+        RECT top{0, popup.header, client.right, popup.header + strip};
         FillSolid(dc, top, ToColorRef(palette.background.rgb));
         DrawTextW(dc, L"\xE70E", 1, &top,
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -225,6 +273,8 @@ namespace apo
 
     int ItemAt(const Popup &popup, int y)
     {
+      if (y < popup.header)
+        return -1;
       y += popup.scroll;
       for (size_t i = 0; i < popup.items.size(); ++i) {
         const Item &item = popup.items[i];
@@ -275,8 +325,8 @@ namespace apo
       GetClientRect(popup.hwnd, &client);
       const Item &item = popup.items[index];
       int pad = Px(kPadding);
-      if (item.top - pad < popup.scroll)
-        ScrollTo(popup, item.top - pad);
+      if (item.top - pad - popup.header < popup.scroll)
+        ScrollTo(popup, item.top - pad - popup.header);
       else if (item.top + item.height + pad > popup.scroll + client.bottom)
         ScrollTo(popup, item.top + item.height + pad - client.bottom);
     }
@@ -326,6 +376,56 @@ namespace apo
           return;
         }
       }
+    }
+
+    bool Matches(const Item &item, const std::wstring &filter)
+    {
+      return FindStringOrdinal(FIND_FROMSTART, item.text.c_str(),
+                               static_cast<int>(item.text.size()),
+                               filter.c_str(), static_cast<int>(filter.size()),
+                               TRUE) >= 0;
+    }
+
+    void ApplyFilter(size_t depth)
+    {
+      CloseAbove(depth);
+      Popup &popup = g_session->stack[depth];
+      popup.items.clear();
+      for (const Item &item : popup.all) {
+        if (popup.filter.empty())
+          popup.items.push_back(item);
+        else if (!item.separator && !item.sub && Matches(item, popup.filter))
+          popup.items.push_back(item);
+      }
+      if (popup.items.empty()) {
+        Item none;
+        none.text = L"No matches";
+        none.disabled = true;
+        popup.items.push_back(none);
+      }
+      HDC screen = GetDC(nullptr);
+      popup.content = Layout(popup, screen).cy;
+      ReleaseDC(nullptr, screen);
+      popup.scroll = 0;
+      popup.selected = false;
+      popup.hover = -1;
+      if (!popup.filter.empty()) {
+        for (size_t i = 0; i < popup.items.size(); ++i) {
+          if (!popup.items[i].disabled) {
+            popup.hover = static_cast<int>(i);
+            break;
+          }
+        }
+      }
+      InvalidateRect(popup.hwnd, nullptr, FALSE);
+    }
+
+    int SearchTarget()
+    {
+      for (size_t depth = g_session->stack.size(); depth-- > 0;)
+        if (g_session->stack[depth].searchable)
+          return static_cast<int>(depth);
+      return -1;
     }
 
     LRESULT CALLBACK MenuProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -405,7 +505,12 @@ namespace apo
     void OpenPopup(HMENU menu, POINT at, MenuAnchor anchor, const RECT *parent)
     {
       Popup popup;
-      popup.items = ReadItems(menu);
+      popup.all = ReadItems(menu);
+      popup.items = popup.all;
+      size_t choices = std::ranges::count_if(
+          popup.all, [](const Item &item) { return !item.separator; });
+      popup.searchable = choices > kSearchThreshold;
+      popup.header = popup.searchable ? Px(kRowHeight) : 0;
       HDC screen = GetDC(nullptr);
       SIZE size = Layout(popup, screen);
       ReleaseDC(nullptr, screen);
@@ -462,9 +567,24 @@ namespace apo
     {
       size_t depth = g_session->stack.size() - 1;
       Popup &popup = g_session->stack[depth];
+      int target = SearchTarget();
+      bool filtering = target >= 0 && !g_session->stack[target].filter.empty();
       switch (key) {
+      case VK_BACK:
+        if (filtering) {
+          Popup &search = g_session->stack[target];
+          if (search.selected || GetKeyState(VK_CONTROL) < 0)
+            search.filter.clear();
+          else
+            search.filter.pop_back();
+          ApplyFilter(static_cast<size_t>(target));
+        }
+        break;
       case VK_ESCAPE:
-        if (depth == 0)
+        if (filtering) {
+          g_session->stack[target].filter.clear();
+          ApplyFilter(static_cast<size_t>(target));
+        } else if (depth == 0)
           g_session->done = true;
         else
           CloseAbove(depth - 1);
@@ -486,8 +606,11 @@ namespace apo
         if (depth > 0)
           CloseAbove(depth - 1);
         break;
-      case VK_RETURN:
       case VK_SPACE:
+        if (filtering)
+          break;
+        [[fallthrough]];
+      case VK_RETURN:
         Choose(depth, popup.hover);
         if (!g_session->done && g_session->stack.size() > depth + 1)
           Step(depth + 1, 1);
@@ -536,8 +659,11 @@ namespace apo
       case WM_LBUTTONDOWN:
       case WM_RBUTTONDOWN:
       case WM_MBUTTONDOWN:
+      case WM_LBUTTONDBLCLK:
+      case WM_RBUTTONDBLCLK:
       case WM_NCLBUTTONDOWN:
       case WM_NCRBUTTONDOWN:
+      case WM_NCLBUTTONDBLCLK:
         if (!ours) {
           POINT p{};
           GetCursorPos(&p);
@@ -571,9 +697,32 @@ namespace apo
       }
       case WM_KEYDOWN:
       case WM_SYSKEYDOWN:
+        TranslateMessage(&msg);
         HandleKey(msg.wParam);
         continue;
-      case WM_CHAR:
+      case WM_CHAR: {
+        constexpr wchar_t kCtrlA = 0x01;
+        constexpr wchar_t kCtrlBackspace = 0x7F;
+        int target = SearchTarget();
+        wchar_t c = static_cast<wchar_t>(msg.wParam);
+        if (target >= 0 && c == kCtrlA) {
+          Popup &popup = session.stack[target];
+          if (!popup.filter.empty()) {
+            popup.selected = true;
+            InvalidateRect(popup.hwnd, nullptr, FALSE);
+          }
+        } else if (target >= 0 && c >= L' ' && c != kCtrlBackspace) {
+          Popup &popup = session.stack[target];
+          if (popup.selected)
+            popup.filter.clear();
+          bool leadingSpace = c == L' ' && popup.filter.empty();
+          if (!leadingSpace && popup.filter.size() < kMaxFilterLength) {
+            popup.filter += c;
+            ApplyFilter(static_cast<size_t>(target));
+          }
+        }
+        continue;
+      }
       case WM_SYSCHAR:
       case WM_KEYUP:
       case WM_SYSKEYUP:
@@ -583,6 +732,9 @@ namespace apo
       DispatchMessageW(&msg);
     }
 
+    MSG stray{};
+    while (PeekMessageW(&stray, nullptr, WM_CHAR, WM_CHAR, PM_REMOVE)) {
+    }
     for (auto it = session.stack.rbegin(); it != session.stack.rend(); ++it)
       DestroyWindow(it->hwnd);
     session.stack.clear();

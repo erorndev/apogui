@@ -10,6 +10,12 @@ namespace apo
 
   Biquad MakeBiquad(const Band &band, double sampleRate)
   {
+    if (!std::isfinite(band.frequencyHz) || !std::isfinite(band.gainDb) ||
+        !std::isfinite(band.q) || !std::isfinite(sampleRate) ||
+        sampleRate <= 0.0 || band.q <= 0.0 || band.frequencyHz <= 0.0 ||
+        band.frequencyHz >= sampleRate / 2.0)
+      return Biquad{};
+
     const double w0 = 2.0 * std::numbers::pi * band.frequencyHz / sampleRate;
     const double cosW = std::cos(w0);
     const double alpha = std::sin(w0) / (2.0 * band.q);
@@ -85,7 +91,12 @@ namespace apo
       break;
     }
 
-    return Biquad{b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0};
+    Biquad result{b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0};
+    if (!std::isfinite(result.b0) || !std::isfinite(result.b1) ||
+        !std::isfinite(result.b2) || !std::isfinite(result.a1) ||
+        !std::isfinite(result.a2))
+      return Biquad{};
+    return result;
   }
 
   namespace

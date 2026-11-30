@@ -28,7 +28,7 @@ namespace apo
 
     Brushes brushes_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> icon_;
-    ID2D1DeviceContext *iconContext_ = nullptr;
+    Microsoft::WRL::ComPtr<ID2D1DeviceContext> iconContext_;
     int iconPixels_ = 0;
     uint32_t iconAccent_ = 0;
     CaptionButton hovered_ = CaptionButton::None;

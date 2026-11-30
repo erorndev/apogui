@@ -39,7 +39,7 @@ namespace apo
           return std::nullopt;
         band.gainDb = *gain;
       }
-      if (!ReadField(node, "enabled", band.enabled))
+      if (!ReadField(node, "enabled", band.enabled) || !SanitizeBand(band))
         return std::nullopt;
       return band;
     }

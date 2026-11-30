@@ -27,6 +27,13 @@ namespace apo
     bool operator==(const Band &) const = default;
   };
 
+  inline constexpr double kBandMinFrequencyHz = 1.0;
+  inline constexpr double kBandMaxFrequencyHz = 24000.0;
+  inline constexpr double kBandMinGainDb = -30.0;
+  inline constexpr double kBandMaxGainDb = 30.0;
+  inline constexpr double kBandMinQ = 0.01;
+  inline constexpr double kBandMaxQ = 100.0;
+
   inline constexpr Band::Type kBandTypes[] = {
       Band::Type::Peaking,  Band::Type::LowShelf, Band::Type::HighShelf,
       Band::Type::LowPass,  Band::Type::HighPass, Band::Type::Notch,
@@ -36,5 +43,6 @@ namespace apo
   std::string_view TypeCode(Band::Type type);
   std::optional<Band::Type> TypeFromCode(std::string_view code);
   bool HasGain(Band::Type type);
+  bool SanitizeBand(Band &band);
 
 }

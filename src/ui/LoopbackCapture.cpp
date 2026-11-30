@@ -18,9 +18,11 @@ namespace apo
 
     constexpr REFERENCE_TIME kBufferDuration = 200000;
     constexpr auto kPollInterval = std::chrono::milliseconds(10);
-    constexpr auto kRetryInterval = std::chrono::seconds(1);
+    constexpr auto kRetryInterval = std::chrono::milliseconds(1000);
     constexpr auto kIdleInterval = std::chrono::milliseconds(100);
     constexpr unsigned long long kSilenceAfterMs = 300;
+    constexpr unsigned long long kStaleAfterMs = 150;
+    constexpr float kStaleDb = -120.0f;
     constexpr float kSoundThreshold = 1e-5f;
 
     bool IsFloat(const WAVEFORMATEX *format)
@@ -48,7 +50,31 @@ namespace apo
       thread_.join();
   }
 
-  void LoopbackCapture::SetActive(bool active) { active_ = active; }
+  void LoopbackCapture::SetActive(bool active)
+  {
+    {
+      std::lock_guard lock(wakeMutex_);
+      active_ = active;
+    }
+    wake_.notify_all();
+  }
+
+  void LoopbackCapture::Restart()
+  {
+    {
+      std::lock_guard lock(wakeMutex_);
+      restart_ = true;
+    }
+    wake_.notify_all();
+  }
+
+  void LoopbackCapture::Wait(std::stop_token stop,
+                             std::chrono::milliseconds duration,
+                             const std::function<bool()> &wake)
+  {
+    std::unique_lock lock(wakeMutex_);
+    wake_.wait_for(lock, stop, duration, wake);
+  }
 
   bool LoopbackCapture::Silent() const
   {
@@ -58,6 +84,8 @@ namespace apo
   std::vector<float> LoopbackCapture::Bands(size_t bands, double minHz,
                                             double maxHz)
   {
+    if (GetTickCount64() - lastPacketMs_ > kStaleAfterMs)
+      return std::vector<float>(bands, kStaleDb);
     std::lock_guard lock(mutex_);
     return spectrum_.Bands(sampleRate_, bands, minHz, maxHz);
   }
@@ -68,10 +96,11 @@ namespace apo
     std::vector<float> mono;
     while (!stop.stop_requested()) {
       if (!active_) {
-        std::this_thread::sleep_for(kIdleInterval);
+        Wait(stop, kIdleInterval, [this] { return active_.load(); });
         continue;
       }
 
+      restart_ = false;
       ComPtr<IMMDeviceEnumerator> enumerator;
       ComPtr<IMMDevice> device;
       ComPtr<IAudioClient> client;
@@ -92,7 +121,8 @@ namespace apo
           SUCCEEDED(client->Start());
       if (!ready) {
         CoTaskMemFree(format);
-        std::this_thread::sleep_for(kRetryInterval);
+        Wait(stop, kRetryInterval,
+             [this] { return restart_.load() || !active_.load(); });
         continue;
       }
 
@@ -102,7 +132,7 @@ namespace apo
       }
       UINT channels = format->nChannels;
       bool healthy = true;
-      while (healthy && active_ && !stop.stop_requested()) {
+      while (healthy && active_ && !restart_ && !stop.stop_requested()) {
         std::this_thread::sleep_for(kPollInterval);
         UINT32 packet = 0;
         while (healthy && SUCCEEDED(capture->GetNextPacketSize(&packet)) &&
@@ -130,6 +160,7 @@ namespace apo
               lastSoundMs_ = GetTickCount64();
           }
           capture->ReleaseBuffer(frames);
+          lastPacketMs_ = GetTickCount64();
           std::lock_guard lock(mutex_);
           spectrum_.Push(mono.data(), mono.size());
         }

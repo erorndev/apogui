@@ -16,9 +16,11 @@ namespace apo
   struct Release {
     std::string version;
     std::string downloadUrl;
+    std::string checksumUrl;
   };
 
   std::optional<Release> ParseLatestRelease(std::string_view json);
+  std::optional<std::string> ParseSha256(std::string_view text);
   bool IsNewerVersion(std::string_view candidate, std::string_view current);
 
 }

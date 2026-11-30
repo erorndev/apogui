@@ -142,4 +142,16 @@ namespace apo
     DeleteDC(dc_);
   }
 
+  bool SelectAllInEdit(const MSG &msg)
+  {
+    if (msg.message != WM_KEYDOWN || msg.wParam != 'A' ||
+        GetKeyState(VK_CONTROL) >= 0)
+      return false;
+    wchar_t name[16]{};
+    if (!GetClassNameW(msg.hwnd, name, 16) || _wcsicmp(name, L"Edit") != 0)
+      return false;
+    SendMessageW(msg.hwnd, EM_SETSEL, 0, -1);
+    return true;
+  }
+
 }

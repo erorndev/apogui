@@ -70,12 +70,16 @@ void PressCaption(HWND hwnd, apo::CaptionButton button)
 
 void Draw(HWND hwnd)
 {
+  if (!g_app.renderer.Ready() && !g_app.renderer.Recreate())
+    return;
   float dpi = static_cast<float>(GetDpiForWindow(hwnd));
   if (dpi != g_app.renderer.Dpi())
     g_app.renderer.SetDpi(dpi);
   RECT client{};
   GetClientRect(hwnd, &client);
   g_app.renderer.Resize(client.right, client.bottom);
+  if (!g_app.renderer.Ready())
+    return;
   ID2D1DeviceContext *ctx = g_app.renderer.Context();
   D2D1_SIZE_F size = ctx->GetSize();
   float top = apo::theme::kTitleBarHeight;
@@ -87,7 +91,8 @@ void Draw(HWND hwnd)
   ctx->SetTransform(D2D1::Matrix3x2F::Identity());
   g_app.titleBar.Draw(ctx, g_app.text, g_app.palette, size.width,
                       IsZoomed(hwnd), GetActiveWindow() == hwnd);
-  g_app.renderer.EndFrame();
+  if (!g_app.renderer.EndFrame())
+    InvalidateRect(hwnd, nullptr, FALSE);
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -262,7 +267,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
   case WM_COPYDATA: {
     const auto *data = reinterpret_cast<const COPYDATASTRUCT *>(lp);
     if (!data || data->dwData != kApplyPresetData || !data->lpData ||
-        data->cbData < 2 || data->cbData > 1024)
+        data->cbData < 2 || data->cbData > 1024 || g_app.profilePath.empty())
       return FALSE;
     std::wstring name(static_cast<const wchar_t *>(data->lpData),
                       data->cbData / sizeof(wchar_t) - 1);
@@ -276,7 +281,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     if (wp == kPowerHotkeyId) {
       g_app.view->SetEnabled(!g_app.view->GetProfile().enabled);
     } else if (wp >= kFirstPresetHotkeyId &&
-               wp - kFirstPresetHotkeyId < g_app.settings.presets.size()) {
+               wp - kFirstPresetHotkeyId < g_app.settings.presets.size() &&
+               !g_app.profilePath.empty()) {
       ApplyPreset(
           hwnd,
           FromUtf8(g_app.settings.presets[wp - kFirstPresetHotkeyId].preset));
@@ -296,8 +302,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     AfterInput(hwnd, g_app.view->OnChar(static_cast<wchar_t>(wp)));
     return 0;
   case WM_LBUTTONDBLCLK:
+    SetFocus(hwnd);
     AfterInput(hwnd, g_app.view->OnDoubleClick(ToDips(GET_X_LPARAM(lp)),
                                                ViewY(GET_Y_LPARAM(lp))));
+    if (g_app.view->Dragging())
+      SetCapture(hwnd);
     return 0;
   case WM_SHOWWINDOW:
     PostMessageW(hwnd, WM_APP + 2, 0, 0);
@@ -333,11 +342,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return 0;
   }
   case kDevicesChanged:
-    if (KillTimer(hwnd, kSaveTimer))
-      SaveNow();
-    FollowDefaultDevice();
-    CheckConfig(hwnd);
-    InvalidateRect(hwnd, nullptr, FALSE);
+    SetTimer(hwnd, kDevicesTimer, kDevicesDelayMs, nullptr);
     return 0;
   case WM_TIMER:
     if (wp == kSpectrumTimer && g_app.capture) {
@@ -352,6 +357,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
       if (g_app.view->SetSpectrum(g_app.capture->Bands(
               kSpectrumBands, apo::kCurveMinHz, apo::kCurveMaxHz)))
         InvalidateRect(hwnd, nullptr, FALSE);
+      return 0;
+    }
+    if (wp == kDevicesTimer) {
+      KillTimer(hwnd, kDevicesTimer);
+      if (KillTimer(hwnd, kSaveTimer))
+        SaveNow();
+      FollowDefaultDevice();
+      CheckConfig(hwnd);
+      if (g_app.capture)
+        g_app.capture->Restart();
+      InvalidateRect(hwnd, nullptr, FALSE);
       return 0;
     }
     if (wp == kSaveTimer) {
@@ -402,6 +418,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return 0;
   case WM_DESTROY:
     KillTimer(hwnd, kSpectrumTimer);
+    KillTimer(hwnd, kDevicesTimer);
+    ClosePluginEditor();
     StopWatchingDevices();
     g_app.capture.reset();
     g_app.tray.Remove();
